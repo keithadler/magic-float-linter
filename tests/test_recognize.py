@@ -1,3 +1,8 @@
+import math  # noqa: F401 - used by the expressions tests evaluate
+
+import pytest
+
+from exact_linter.expr import evaluate
 from exact_linter.recognize import recognize
 
 
@@ -80,16 +85,16 @@ def test_logspace_fractional_root_over_pi():
     match = recognize("0.40104532599259912")
     assert match is not None
     assert match.tier == "logspace"
-    assert match.form == "2**(1/3)*pi**-1"
-    assert match.suggestion == "2**(1/3)*math.pi**-1"
+    assert match.form == "2**(1/3)/pi"
+    assert match.suggestion == "2 ** (1 / 3) / math.pi"
 
 
 def test_logspace_two_bases_with_fractional_exponent():
     match = recognize("0.49396778800781745")
     assert match is not None
     assert match.tier == "logspace"
-    assert match.form == "3**(2/5)*pi**-1"
-    assert match.suggestion == "3**(2/5)*math.pi**-1"
+    assert match.form == "3**(2/5)/pi"
+    assert match.suggestion == "3 ** (2 / 5) / math.pi"
 
 
 def test_logspace_rejects_pure_rational():
@@ -115,7 +120,7 @@ def test_logspace_no_pi_but_irrational_root_is_not_rejected():
     match = recognize(text)
     assert match is not None
     assert match.tier == "logspace"
-    assert match.form == "2**(-1/3)*7*11**(-4/3)"
+    assert match.form == "7/(2**(1/3)*11**(4/3))"
 
 
 def test_logspace_astropy_neutrino_correction_found_but_underevidenced():
@@ -133,4 +138,34 @@ def test_logspace_astropy_neutrino_correction_found_but_underevidenced():
     found = recognize("0.22710731766", min_surplus=-3.0)
     assert found is not None
     assert found.tier == "logspace"
-    assert found.form == "2**(-1/3)*7*11**(-4/3)"
+    assert found.form == "7/(2**(1/3)*11**(4/3))"
+
+
+@pytest.mark.parametrize("style", ["%.17g", "%.20g", "%.25e"])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "math.pi / 3",
+        "4 * math.pi / 3",
+        "math.pi / 180",
+        "math.sqrt(2 * math.pi)",  # computed, this is one unit off in the last place
+        "math.log(2) / math.log(10)",  # and so is this
+        "math.exp(-1)",
+        "math.sqrt(3) / 2",
+        "5 / 7",
+    ],
+)
+def test_printed_floats_are_recognized(expression, style):
+    value = eval(expression)
+    for text in (repr(value), style % value):
+        match = recognize(text)
+        assert match is not None, text
+        assert match.code == "recognized"
+        assert evaluate(match.suggestion) == pytest.approx(value, rel=1e-15)
+
+
+def test_digits_beyond_a_float_still_count_when_they_are_real():
+    assert recognize("3.14159265358979323846").matched_digits == 21
+    assert recognize("3.14159265358979311600").matched_digits == 16  # "%.20f" % math.pi
+    # neither pi nor a printed float
+    assert recognize("3.14159265358979399999") is None

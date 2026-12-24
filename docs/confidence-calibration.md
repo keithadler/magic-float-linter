@@ -1,100 +1,77 @@
-# Confidence-surplus calibration: a Monte Carlo check
+# Is the confidence score right? A Monte Carlo check
 
-**Date:** 2026-07-07. **Method:** `scripts/calibration_sweep.py` (full plan,
-42,000 trials, ~5 minutes). Reproducible with `python scripts/
-calibration_sweep.py`.
+**Date:** 2026-12-23. **Version:** 0.3.0. **Method:** `scripts/calibration_sweep.py`, 240,000
+trials, about a minute on 12 cores. (An earlier run in July 2026, with 42,000 trials,
+came to the same conclusion; the engine has been replaced since, so it was measured again.)
 
 ## The claim under test
 
-Every match `exact` reports carries a **surplus**: evidence (the literal's
-significant digits) minus cost (the complexity of the claim plus the size of
-the space searched to find it). The whole confidence model rests on one
-claim: a match reported with surplus S corresponds to roughly a `10**-S`
-chance of being a pure coincidence. Every other validation in this project -
-the corpus study, the false-positive audit, the rational near-miss check -
-tests this indirectly, by seeing whether the tool behaves well on specific
-real or random inputs. This is the first check of the formula itself: does
-the *rate* actually match what it claims to predict, systematically, across
-the full range of surplus values the tool can produce?
+Every match `exact` reports carries a **surplus**: the evidence in the literal's digits
+minus the cost of the claim, which is how complex the expression is and how many candidates
+were searched to find it. The confidence model rests on one claim: a match with surplus S is
+a coincidence with a probability of about 10<sup>−S</sup> or less.
+
+This checks the claim directly, by asking how often the engine "recognizes" numbers that
+mean nothing.
 
 ## Method
 
-Generated genuinely random d-significant-digit literals (not derived from
-any constant, any fraction, or anything meaningful) for d = 6 through 16,
-with trial counts scaled down as digit count grows (a 16-digit call costs
-~40x a 6-digit call - the log-space tier's PSLQ search dominates at high
-precision). Ran each through the real `recognize()` pipeline - every tier,
-exactly as a user experiences it - with the confidence gate disabled
-(`min_surplus=-100`) so even very weak matches are visible. Every hit is a
-coincidence by construction, since the input is pure noise: no random
-literal is secretly pi in disguise.
-
-42,000 trials total. 24,366 produced *some* match at the permissive
-`min_surplus=-100` threshold - expected and not concerning on its own, since
-that setting disables the gate the tool actually ships with; it establishes
-the raw "how often does some tier find any candidate fraction/relation at
-all" rate, which is exactly what the surplus formula exists to filter.
+20,000 random numbers were generated for each length from 6 to 17 significant digits, with
+the decimal point in varying places. Each went through the same `recognize()` the linter
+uses, all methods included, with the threshold turned off so that even hopeless matches were
+counted. No random number is secretly π, so every match is a coincidence.
 
 ## Results
 
-| surplus >= | predicted (10^-S) | empirical rate | count / 42,000 |
+| surplus ≥ | predicted at most | observed | matches of 240,000 |
 |---|---|---|---|
-| 0 | 1.0 | 1.79e-3 | 75 |
-| 1 | 0.1 | 8.10e-4 | 34 |
-| 2 (**the default gate**) | 0.01 | 2.62e-4 | 11 |
-| 3 | 0.001 | 2.62e-4 | 11 |
-| 4 | 1.0e-4 | 2.38e-5 | 1 |
-| 5 | 1.0e-5 | 0 | 0 |
-| 6-10 | <=1.0e-6 | 0 | 0 |
+| 0 | 1 | 0.0007 | 168 |
+| 1 | 0.1 | 0.00011 | 26 |
+| **2, the default** | 0.01 | 0.000042 | **10** |
+| 3 | 0.001 | 0.0000042 | 1 |
+| 4 or more | 0.0001 | 0 | 0 |
 
-At every threshold, the empirical rate is *below* the theoretical
-prediction - at the default gate (surplus >= 2), by a comfortable ~38x
-margin (0.026% observed vs. a 1% theoretical bound). The formula is
-conservative, not leaky.
+At every threshold the rate stays well below the prediction; at the default, about 240
+times. The score is cautious, not generous.
 
-## The marginal hits, examined by hand
+Most of the ten are short numbers:
 
-Ten hits landed between surplus 1.5 and 4.23 - the ones close enough to the
-default gate to be worth reading individually rather than trusting the
-aggregate table alone:
+| digits | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| false matches of 20,000 | 5 | 2 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
+
+These are all of them:
 
 ```
-surplus=4.23  table       0.7797721   = 1/(glaisher)
-surplus=3.83  table       0.918939    = ln(2*pi)/2
-surplus=3.83  table       0.0157081   = pi/200
-surplus=3.23  table       0.618046    = (phi)-1
-surplus=3.23  table       0.644937    = (pi**2/6)-1
-surplus=3.23  table       0.292892    = 1-(sqrt(2)/2)
-surplus=3.23  table       0.0594668   = (2**(1/12))-1
-surplus=3.23  table       0.258921    = (10**(1/10))-1
-surplus=3.23  table       0.0840306   = 1-(catalan)
-surplus=3.23  table       0.648717    = (sqrt(e))-1
-surplus=3.00  rational    681.333333  = 2044/3
+surplus 3.00  truncated          0.555556 = 5/9
+surplus 2.56  near-miss        0.00885641 = 216/24389
+surplus 2.56  near-miss         0.0795778 = 1/(4*pi)
+surplus 2.00  near-miss          0.428573 = 3/7
+surplus 2.00  near-miss          0.555557 = 5/9
+surplus 2.00  near-miss          3.111113 = 28/9
+surplus 2.00  truncated          98.77778 = 889/9
+surplus 2.00  truncated        5.56716418 = 373/67
+surplus 2.00  truncated     25.6727748691 = 9807/382
+surplus 2.00  truncated   638.44657258069 = 633339/992
 ```
 
-Eight of these ten are **folded** matches (reciprocal, complement `1-x`, or
-shift `x+1`/`x-1`), all clustered at 6-7 significant digits. That's worth
-noting explicitly rather than glossing over: folding effectively widens the
-search space up to 4x, and this is where that cost shows up. But it isn't a
-leak - it's the formula working as designed. 8 fold-related hits across
-16,000 trials at digits 6-7 is a rate of ~0.05%, and the theoretical
-prediction for surplus ~3.2 is `10**-3.2` ~ 0.063%. Those numbers are close
-enough that this is exactly what a well-calibrated formula should produce at
-that surplus level - not zero, a rare and correctly-priced coincidence.
+The fractions account for eight, and the relation searches for none. Several could not be
+told from the real thing by anyone: a 0.555556 in real code almost certainly *is* 5/9. The
+last two show the other kind, a fraction nobody would have written. They sit exactly at the
+default threshold, so `--min-surplus 3` removes them.
 
-## Conclusion
+## What this doesn't show
 
-The confidence-surplus formula holds up under direct, systematic
-measurement, not just argument: empirical false-positive rates are at or
-below the theoretical `10**-S` prediction at every tested threshold, for
-both the table tier (including all three fold variants) and the rational
-tier, across the full practical range of digit counts (6-16). No formula
-change was needed as a result of this check - a genuinely clean result,
-recorded as such rather than as a lead-in to a fix.
+Real code isn't random. Measured data, fitted coefficients and tabulated values can
+resemble constants for reasons that chance doesn't cover, and a coefficient that *is*
+`1/sqrt(2*pi)` may still have to stay as written. The [corpus](scientific-corpus-study.md)
+[studies](false-positive-audit.md) look at that.
 
-## Reproduction
+## Reproducing it
 
 ```
-python scripts/calibration_sweep.py          # full run, ~5 minutes
-python scripts/calibration_sweep.py --quick  # sanity check, ~10 seconds
+python scripts/calibration_sweep.py          # all of it
+python scripts/calibration_sweep.py --quick  # a fortieth, in seconds
 ```
+
+The random numbers are seeded, so the full run gives these same ten.

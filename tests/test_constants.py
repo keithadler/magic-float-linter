@@ -9,14 +9,14 @@ def test_table_builds_and_has_no_duplicate_values():
     assert len(rows) > 100
     seen: dict[str, str] = {}
     with mpmath.workdps(20):
-        for value, entry in rows:
-            key = mpmath.nstr(value, 12)
+        for value, entry in ((row.value, row.entry) for row in rows):
+            key = mpmath.nstr(value, 16)
             assert key not in seen, f"{entry.form} duplicates {seen[key]}"
             seen[key] = entry.form
 
 
 def test_table_values_are_finite_and_positive_precision():
-    for value, entry in table():
+    for value, entry in ((row.value, row.entry) for row in table()):
         assert mpmath.isfinite(value), entry.form
         assert value != 0, entry.form
 
