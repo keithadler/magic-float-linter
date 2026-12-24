@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "exact-linter"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Finds magic float constants in Python code (pi/180, 1/ln 2, 2/3, ...) and suggests exact, readable replacements."
 readme = "README.md"
 license = { text = "MIT" }
@@ -32,6 +32,9 @@ EXA = "exact_linter.flake8_plugin:ExactChecker"
 
 [project.urls]
 Homepage = "https://github.com/keithadler/magic-float-linter"
+
+[tool.hatch.version]
+path = "src/exact_linter/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/exact_linter"]
