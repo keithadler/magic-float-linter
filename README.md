@@ -55,7 +55,7 @@ exact identify 0.2068966         # what is this number?
 |---|---|---|
 | `recognized` | `3.141592653589793` | fully accurate, but more readable as `math.pi` |
 | `truncated` | `3.14159` | right as far as it goes, and it stops early: precision is lost |
-| `near-miss` | `2.71827` | close to `e` (2.71828...), but a digit is wrong: likely a typo |
+| `near-miss` | `3.141592563589793` | close to `pi` (3.14159265...), but two digits are swapped: likely a typo |
 | `sequence` | `[0.16666666666666666, 0.3333333333333333, ...]` | a whole table of exact values, such as Runge-Kutta weights; informational |
 
 Only `truncated` and `near-miss` point at possible defects. To see just those:

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Three fixes that came out of scanning 551 public repositories with 0.3.0.
+
+- **Typos in the middle of a constant are found.** `3.141592563589793` has two digits of
+  pi swapped, and used to pass without a word; only a wrong last digit was noticed. Now a
+  swapped, wrong, missing or extra digit is reported wherever it is, and the report says
+  which: `digits 8 and 9 are swapped: 56 for 65`. JSON has it as `slip`.
+- **32-bit floats are no longer called typos.** `6.2831855` is what NumPy prints for a
+  32-bit 2π, and every digit of it is as it should be. It is now `truncated`, with `single`
+  set in JSON, and a value a few 32-bit steps from a constant isn't reported.
+- **Files full of numbers are quick.** The time grew with the square of the size of a list,
+  and every number in a dict was searched. A list of 8,000 numbers took 21 seconds and now
+  takes 0.1. Numbers in a dict with more than a hundred of them count as data, as those in
+  a long list always have. Recognizing any other number takes a third less time.
+
 ## 0.3.0 (2026-12-24)
 
 A release about trust: `--fix` that can't break a file, checks that can't pass by
