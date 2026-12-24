@@ -181,6 +181,8 @@ A misspelled or unusable setting is an error, not ignored.
 | `import_note` | an import the suggestion needs, if any |
 | `surplus` | the strength of the evidence |
 | `precision_lost` | decimal digits of accuracy lost by not writing the exact form |
+| `slip` | for a typo in the middle of a constant, what it is: `digit 4 is missing: 1` |
+| `single` | true if the number is the constant rounded to a 32-bit float |
 
 **github** prints workflow commands, which show up as annotations on a pull request.
 Truncated constants and likely typos are warnings, the rest are notices.

@@ -12,7 +12,8 @@ short. These are never looked at individually:
   enough evidence to claim anything.
 - **Terminating decimals** such as `0.125`: exact already, and almost always intended.
 - **Table data**: numbers in a sequence of more than three, or in a short one nested in
-  another container, such as the RGB triples of a colormap.
+  another container, such as the RGB triples of a colormap. In a dict, where the keys can
+  say what each constant is, it takes more than a hundred.
 - **Placeholders** such as `1.23456789`.
 - **Round-off** such as `0.30000000000000004`: somebody pasted a computed 0.3.
 
@@ -65,7 +66,8 @@ the literal has enough digits to tell a real match from a lucky one:
 | table | log₁₀ of the table's size, about 2.4; 0.6 more for `1/c`, `1 - c` or `c - 1` |
 | fraction p/q | the digits of p, plus twice the digits of q |
 | relation | the digits and names in the expression, plus 6 for the size of the search |
-| likely typo | 1 more than the above |
+| wrong last digit | 1 more than the above |
+| slip in the middle | table, plus 1, plus log₁₀ of the number of possible slips |
 
 A match is reported if the surplus is at least 2. Sixteen digits of `pi/180` have a surplus
 of 13.6; there is no doubt. Six digits matching `62/137` have a negative one, and nothing
@@ -82,11 +84,27 @@ than a float can hold, it's **truncated**: `3.14159`. How much accuracy that cos
 measured, not assumed.
 
 If it is close to a constant but isn't what you get by shortening it, a written digit must
-be wrong, and it's a **near-miss**: e is 2.71828..., so `2.71827` is likely a typo. That
-claim is made only for short literals, where a person typed the digits, and only for
-constants with a mathematical definition or simple fractions. A measured constant with
-unexpected digits is more likely a different edition or source than a mistake, so nothing
-is said about it.
+be wrong, and it's a **near-miss**, likely a typo. There are two kinds:
+
+- **The last digit is off.** e is 2.71828..., so `2.71827` is wrong. That claim is made
+  only for short literals, where a person typed the digits.
+- **A slip in the middle**: two digits swapped, or one wrong, missing or extra. In
+  `3.141592563589793` the 65 of pi became 56. What gives it away is that the digits after
+  the mistake are right again, so this works at any length. Digits are counted from the
+  first one that isn't zero.
+
+  A swap can only happen in one way at each place, but a wrong digit can be any of nine, so
+  that takes a longer literal to believe. Six digits are enough for a swapped or missing
+  digit in the constants people type from memory, such as pi and e; it takes seven or more
+  for the others. At worst, about one random number in ten thousand looks like a slip.
+
+Both apply only to constants with an exact definition, and the first also to simple
+fractions. A measured constant with unexpected digits is more likely a different edition or
+source than a mistake, so nothing is said about it.
+
+**32-bit floats** look mistyped and aren't. The one nearest to 2π prints as `6.2831855`,
+though 2π is 6.2831853...: that is the closest a 32-bit float can get. Such a number is
+reported as truncated, and one a few steps away, as arithmetic leaves behind, not at all.
 
 ## Physical constants change
 
