@@ -7,7 +7,7 @@ import json
 import sys
 from collections import Counter
 from dataclasses import asdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from fnmatch import fnmatch
 from functools import partial
@@ -16,129 +16,21 @@ from pathlib import Path
 from .baseline import BaselineError, load_baseline, write_baseline
 from .confidence import DEFAULT_MIN_SURPLUS
 from .config import load_config
+from .discover import is_test_file, iter_python_files
 from .expr import evaluate
-from .extract import extract_file_info
 from .gitutil import GitError, changed_lines, line_is_changed
-from .idioms import idiomatic
 from .recognize import recognize
 from .report import (
     Finding,
     SequenceFinding,
-    adjust_for_imports,
     render_github,
     render_json,
     render_text,
 )
-from .sequences import MIN_SEQUENCE_LENGTH, identify_sequence
-from .triage import MIN_DIGITS, skip_reason
+from .scan import CODES, FileScan, ScanOptions, resolve_allowed_codes, scan_file
+from .triage import MIN_DIGITS
 
-# stable finding categories for --select/--ignore and per-line
-# "# exact: ignore[code]" suppression (see recognize.Match.code / sequences.CODE)
-CODES = ("recognized", "truncated", "near-miss", "sequence")
-
-EXCLUDED_DIRS = {
-    ".git",
-    ".hg",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "node_modules",
-    "build",
-    "dist",
-    ".tox",
-    ".eggs",
-    "site-packages",
-    ".mypy_cache",
-    ".ruff_cache",
-}
-
-
-def iter_python_files(paths: Sequence[str]) -> Iterator[Path]:
-    for raw in paths:
-        path = Path(raw)
-        if path.is_file() and path.suffix == ".py":
-            yield path
-        elif path.is_dir():
-            for sub in sorted(path.rglob("*.py")):
-                # only exclude directories found *within* the scanned tree (a
-                # nested venv, a vendored build dir); ancestors of the scan
-                # root itself don't count, or scanning a path that happens to
-                # live inside a venv or site-packages would find nothing
-                nested_dirs = sub.relative_to(path).parts[:-1]
-                if not any(part in EXCLUDED_DIRS for part in nested_dirs):
-                    yield sub
-
-
-def is_test_file(path: Path) -> bool:
-    name = path.name
-    if name.startswith("test_") or name.endswith("_test.py"):
-        return True
-    return any(part in ("test", "tests") for part in path.parts[:-1])
-
-
-def scan_file(
-    file: Path,
-    min_surplus: float,
-    allowed_codes: frozenset[str] | None,
-    min_digits: int = MIN_DIGITS,
-    extra_entries: tuple = (),
-    find_sequences: bool = True,
-) -> tuple[list[Finding], list[SequenceFinding], dict[str, int]]:
-    """Scan one file; top-level so ProcessPoolExecutor can pickle it.
-
-    `allowed_codes` is the result of resolving --select/--ignore (and the
-    --truncation-only/--near-miss-only shortcuts, which are sugar for it) -
-    None means every code is allowed.
-    """
-    findings: list[Finding] = []
-    skipped: Counter[str] = Counter()
-    info = extract_file_info(file)
-    for literal in info.literals:
-        # the bare "suppress everything" case is checked here, before the
-        # (cached but not free) recognition search, exactly as before this
-        # feature existed. Code-specific suppression ("ignore[truncated]")
-        # can't be resolved until the match - and its code - is known, so
-        # that check is deferred below.
-        if literal.suppressed and literal.suppressed_codes is None:
-            skipped["suppressed by comment"] += 1
-            continue
-        reason = skip_reason(literal, min_digits=min_digits)
-        if reason is not None:
-            skipped[reason] += 1
-            continue
-        match = recognize(literal.text, min_surplus=min_surplus, extra_entries=extra_entries)
-        if match is None:
-            skipped["no confident match"] += 1
-            continue
-        code = match.code
-        if literal.suppressed and code in literal.suppressed_codes:
-            skipped["suppressed by comment"] += 1
-            continue
-        if allowed_codes is not None and code not in allowed_codes:
-            skipped[f"excluded by --select/--ignore ({code})"] += 1
-            continue
-        idiom = idiomatic(match, literal)
-        display, import_note = adjust_for_imports(idiom or match.suggestion, info)
-        findings.append(
-            Finding(
-                literal,
-                match,
-                idiomatic=display if idiom else None,
-                display_suggestion="" if idiom else display,
-                import_note=import_note,
-            )
-        )
-
-    sequence_findings: list[SequenceFinding] = []
-    if find_sequences and (allowed_codes is None or "sequence" in allowed_codes):
-        for seq in info.sequences:
-            if len(seq.elements) < MIN_SEQUENCE_LENGTH:
-                continue
-            seq_match = identify_sequence(seq, min_surplus)
-            if seq_match is not None:
-                sequence_findings.append(SequenceFinding(seq, seq_match))
-
-    return findings, sequence_findings, dict(skipped)
+__all__ = ["CODES", "is_test_file", "iter_python_files", "main", "resolve_allowed_codes"]
 
 
 def _run_fixes(findings: list[Finding], fix_truncated: bool, diff: bool) -> int:
@@ -193,42 +85,6 @@ def _parse_code_list(raw: str | None) -> tuple[str, ...]:
     if not raw:
         return ()
     return tuple(c.strip() for c in raw.split(",") if c.strip())
-
-
-def resolve_allowed_codes(
-    select: tuple[str, ...],
-    ignore: tuple[str, ...],
-    truncation_only: bool,
-    near_miss_only: bool,
-) -> tuple[frozenset[str] | None, str | None]:
-    """Resolve --select/--ignore - plus --truncation-only/--near-miss-only,
-    which are sugar for --select - into the codes scan_file should report.
-
-    Returns (allowed_codes, error_message); allowed_codes is None when every
-    code is allowed. error_message is set only when an unknown code was
-    given, in which case allowed_codes is meaningless and the caller should
-    print the error and exit.
-    """
-    for code in (*select, *ignore):
-        if code not in CODES:
-            return None, f"unknown finding code {code!r} (choices: {', '.join(CODES)})"
-
-    if select:
-        allowed: frozenset[str] | None = frozenset(select)
-    elif truncation_only or near_miss_only:
-        shortcut = set()
-        if truncation_only:
-            shortcut.add("truncated")
-        if near_miss_only:
-            shortcut.add("near-miss")
-        allowed = frozenset(shortcut)
-    else:
-        allowed = None
-
-    if ignore:
-        allowed = frozenset(CODES if allowed is None else allowed) - frozenset(ignore)
-
-    return allowed, None
 
 
 def _run_identify(argv: Sequence[str]) -> int:
@@ -446,32 +302,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             files.append(file)
 
-    worker = partial(
-        scan_file,
+    options = ScanOptions(
         min_surplus=min_surplus,
-        allowed_codes=allowed_codes,
         min_digits=min_digits,
+        allowed_codes=allowed_codes,
         extra_entries=config.constants,
         find_sequences=not args.no_sequences,
     )
-    findings: list[Finding] = []
-    sequence_findings: list[SequenceFinding] = []
-    skipped: Counter[str] = Counter()
+    worker = partial(scan_file, options=options)
+    scans: list[FileScan]
     if args.jobs > 1:
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             # chunksize=1: scan cost is dominated by a few large files, so
             # batching files into chunks starves workers at the tail
-            results = pool.map(worker, files, chunksize=1)
-            for file_findings, file_sequence_findings, file_skipped in results:
-                findings.extend(file_findings)
-                sequence_findings.extend(file_sequence_findings)
-                skipped.update(file_skipped)
+            scans = list(pool.map(worker, files, chunksize=1))
     else:
-        for file in files:
-            file_findings, file_sequence_findings, file_skipped = worker(file)
-            findings.extend(file_findings)
-            sequence_findings.extend(file_sequence_findings)
-            skipped.update(file_skipped)
+        scans = [worker(file) for file in files]
+    findings: list[Finding] = []
+    sequence_findings: list[SequenceFinding] = []
+    skipped: Counter[str] = Counter()
+    for scan in scans:
+        if scan.error is not None:
+            print(f"warning: {scan.file}: not checked: {scan.error}", file=sys.stderr)
+        findings.extend(scan.findings)
+        sequence_findings.extend(scan.sequences)
+        skipped.update(scan.skipped)
 
     findings.sort(key=lambda f: (str(f.literal.file), f.literal.line, f.literal.col))
     sequence_findings.sort(key=lambda f: (str(f.sequence.file), f.sequence.line, f.sequence.col))

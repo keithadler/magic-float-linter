@@ -164,3 +164,24 @@ def test_standalone_short_tuple_is_not_nested_data():
     src = "point = (3.14159265358979, 2.71828182845905)\n"
     literals = extract_source(src, Path("s.py"))
     assert all(lit.sequence_size == 2 for lit in literals)
+
+
+def test_line_numbers_match_python():
+    # str.splitlines would count a form feed and U+2028 as line ends
+    src = "s = 'a\u2028b'\n\f\nx = 3.141592653589793  # exact: ignore\ny = 2.718281828459045\n"
+    literals = {lit.text: lit for lit in extract_source(src, Path("s.py"))}
+    assert literals["3.141592653589793"].line == 3
+    assert literals["3.141592653589793"].suppressed is True
+    assert literals["2.718281828459045"].suppressed is False
+
+
+def test_literal_inside_an_fstring():
+    src = 'π = f"é {x * 3.141592653589793} {y}"\n'
+    (lit,) = extract_source(src, Path("s.py"))
+    assert lit.text == "3.141592653589793"
+
+
+def test_other_operand_after_non_ascii_text():
+    src = "ψ = (é, deg * 0.017453292519943295)\n"
+    (lit,) = extract_source(src, Path("s.py"))
+    assert (lit.other_operand, lit.col) == ("deg", 14)
