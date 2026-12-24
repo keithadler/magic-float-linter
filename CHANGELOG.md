@@ -72,6 +72,8 @@ revision and a damaged baseline now exit with code 2 and say what is wrong.
 - `exact identify` takes negative numbers and knows the project's constants.
 - SARIF: likely typos have their own rule, `mistyped-constant`; columns and paths are
   right for non-ASCII lines and file names with spaces.
+- On Windows, a name that the output's code page lacks no longer ends the report with a
+  traceback.
 - Python 3.15 is supported, and CI covers 3.10 to 3.15 and runs `mypy --strict`.
 - The README is shorter; [the guide](docs/guide.md) and
   [how it works](docs/how-it-works.md) have the details.

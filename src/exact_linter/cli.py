@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import io
 import json
 import math
 import os
@@ -39,7 +40,7 @@ from .report import (
 )
 from .sarif import render_sarif
 from .scan import CODES, FileScan, ScanOptions, resolve_allowed_codes, scan_file
-from .source import SourceError, read_source
+from .source import SourceError, SourceFile, read_source
 
 __all__ = ["CODES", "is_test_file", "iter_python_files", "main", "resolve_allowed_codes"]
 
@@ -334,15 +335,24 @@ def _scan(files: Sequence[Path], options: ScanOptions, jobs: int) -> Iterator[Fi
         yield from pool.map(worker, order, chunksize=1)
 
 
-def _diff_lines(text: str) -> list[str]:
-    return re.findall(r"[^\n]*\n|[^\n]+", text)
+def _diff_lines(data: bytes) -> list[bytes]:
+    return re.findall(rb"[^\n]*\n|[^\n]+", data)
 
 
-def _print_diff(file: Path, old: str, new: str) -> None:
-    for line in difflib.unified_diff(
-        _diff_lines(old), _diff_lines(new), fromfile=str(file), tofile=str(file)
-    ):
-        sys.stdout.write(line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n")
+def _print_diff(file: Path, source: SourceFile, new_text: str) -> None:
+    """Print a patch made of the file's own bytes. Text would be re-encoded on
+    its way out, and on Windows get other line endings; it would not apply."""
+    old, new = _diff_lines(source.encode(source.text)), _diff_lines(source.encode(new_text))
+    name = os.fsencode(file.as_posix())
+    patch = b"".join(
+        line if line.endswith(b"\n") else line + b"\n\\ No newline at end of file\n"
+        for line in difflib.diff_bytes(difflib.unified_diff, old, new, name, name)
+    )
+    sys.stdout.flush()
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.buffer.write(patch)
+    else:  # something that only takes text has been put in its place
+        sys.stdout.write(patch.decode("utf-8", errors="replace"))
 
 
 def _run_fixes(findings: Sequence[Finding], fix_truncated: bool, diff: bool) -> int:
@@ -356,7 +366,7 @@ def _run_fixes(findings: Sequence[Finding], fix_truncated: bool, diff: bool) -> 
             source = read_source(file)
             result = fix_source(source.text, file_findings, fix_truncated=fix_truncated)
             if result.applied and diff:
-                _print_diff(file, source.text, result.new_source)
+                _print_diff(file, source, result.new_source)
             elif result.applied:
                 file.write_bytes(source.encode(result.new_source))
         except (SourceError, OSError) as error:
@@ -474,6 +484,10 @@ def _run_check(argv: Sequence[str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # On Windows, a pipe takes a legacy code page unless told otherwise. A
+        # name it has no characters for is no reason to stop with a traceback.
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         if arguments[:1] == ["identify"]:
             code = _run_identify(arguments[1:])
