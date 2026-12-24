@@ -1,11 +1,10 @@
 """flake8 plugin entry point: run exact's recognition engine as a flake8 check.
 
-flake8 already handles file discovery and exclusion, so this plugin's job is
-narrow: given one file (its AST and/or source lines, however flake8 hands
+flake8 already handles file discovery, so this plugin's job is narrow: given one file (its AST and/or source lines, however flake8 hands
 them over), turn its literals into flake8-style (line, col, message, type)
-diagnostics. It reuses the same recognition engine, [tool.exact] config, and
---select/--ignore composition as the standalone `exact` CLI - a literal
-suppressed or filtered one way is suppressed or filtered the other way too.
+diagnostics. It runs the same scan with the same [tool.exact] config as the
+standalone `exact` CLI - a literal suppressed or filtered one way is
+suppressed or filtered the other way too.
 
 Sequence findings (whole-array recognition) are informational-only in the
 CLI and can span many elements across several lines - that doesn't fit
@@ -19,31 +18,30 @@ import ast
 from collections.abc import Generator
 from pathlib import Path
 
-from . import __version__
-from .cli import resolve_allowed_codes
-from .config import load_config
-from .confidence import DEFAULT_MIN_SURPLUS
-from .extract import FloatLiteral, extract_source_info
-from .recognize import Match, recognize
-from .triage import MIN_DIGITS, skip_reason
+from ._version import __version__
+from .config import Config, ConfigError, load_config
+from .discover import is_test_file
+from .report import Finding
+from .scan import scan_source
+from .source import SourceError, read_source
 
 _FLAKE8_CODE = {"recognized": "EXA001", "truncated": "EXA002", "near-miss": "EXA003"}
+_CONFIG_CODE = "EXA900"
+
+Diagnostic = tuple[int, int, str, type]
 
 
-def _message(code: str, literal: FloatLiteral, match: Match) -> str:
-    flake8_code = _FLAKE8_CODE[code]
-    if code == "near-miss":
+def _message(finding: Finding) -> str:
+    literal, match = finding.literal, finding.match
+    prefix = f"{_FLAKE8_CODE[match.code]} {literal.text}"
+    if match.near_miss:
+        return f"{prefix} looks like a typo for {match.form}; did you mean {finding.constant}?"
+    if match.truncated:
         return (
-            f"{flake8_code} {literal.text} looks like a typo for {match.form};"
-            f" did you mean {match.suggestion}?"
+            f"{prefix} is {match.form}, accurate to only {match.matched_digits} digits"
+            f" (~{match.precision_lost} lost); suggest {finding.constant}"
         )
-    if code == "truncated":
-        return (
-            f"{flake8_code} {literal.text} is {match.form}, accurate to only"
-            f" {match.matched_digits} digits (~{match.precision_lost} lost);"
-            f" suggest {match.suggestion}"
-        )
-    return f"{flake8_code} {literal.text} is {match.form}; suggest {match.suggestion}"
+    return f"{prefix} is {match.form}; suggest {finding.constant}"
 
 
 class ExactChecker:
@@ -53,11 +51,10 @@ class ExactChecker:
     version = __version__
 
     def __init__(
-        self, tree: ast.AST, filename: str = "", lines: list[str] | None = None
+        self, tree: ast.AST | None, filename: str = "", lines: list[str] | None = None
     ) -> None:
-        # `tree` isn't used - extract_source_info wants source text, not a
-        # pre-parsed tree, and re-parsing one already-typechecked file is
-        # cheap. Declared anyway because flake8 only passes constructor
+        # `tree` isn't used - the scan parses the source itself, to be sure the
+        # two agree. Declared anyway because flake8 only passes constructor
         # arguments whose names it recognizes, and `tree` is how it signals
         # "this is an AST-based check" versus a physical/logical-line one.
         self._filename = filename
@@ -68,40 +65,29 @@ class ExactChecker:
             return "".join(self._lines)
         if self._filename and self._filename not in ("stdin", "-"):
             try:
-                return Path(self._filename).read_text(encoding="utf-8")
-            except OSError:
+                return read_source(Path(self._filename)).text
+            except SourceError:
                 return None
         return None
 
-    def run(self) -> Generator[tuple[int, int, str, type], None, None]:
+    def _config(self, path: Path) -> Config:
+        return load_config(path if path.parent.exists() else Path.cwd())
+
+    def run(self) -> Generator[Diagnostic, None, None]:
         source = self._source()
         if source is None:
             return
         path = Path(self._filename) if self._filename else Path("stdin.py")
-        info = extract_source_info(source, path)
-        config_dir = path.parent if path.parent.exists() else Path.cwd()
-        config = load_config(config_dir)
-        min_surplus = (
-            config.min_surplus if config.min_surplus is not None else DEFAULT_MIN_SURPLUS
-        )
-        min_digits = config.min_digits if config.min_digits is not None else MIN_DIGITS
-        allowed_codes, error = resolve_allowed_codes(
-            config.select, config.ignore, config.truncation_only, config.near_miss_only
-        )
-        if error:  # malformed [tool.exact] codes: fail open, don't crash flake8's run
-            allowed_codes = None
-
-        for literal in info.literals:
-            if literal.suppressed and literal.suppressed_codes is None:
-                continue
-            if skip_reason(literal, min_digits=min_digits) is not None:
-                continue
-            match = recognize(literal.text, min_surplus=min_surplus, extra_entries=config.constants)
-            if match is None:
-                continue
-            code = match.code
-            if literal.suppressed and literal.suppressed_codes and code in literal.suppressed_codes:
-                continue
-            if allowed_codes is not None and code not in allowed_codes:
-                continue
-            yield literal.line, literal.col, _message(code, literal, match), type(self)
+        try:
+            config = self._config(path)
+        except ConfigError as error:
+            yield 1, 0, f"{_CONFIG_CODE} {error}", type(self)
+            return
+        if config.excludes(path) or (config.exclude_tests and is_test_file(path)):
+            return
+        try:
+            scan = scan_source(source, path, config.scan_options(find_sequences=False))
+        except SourceError:
+            return  # flake8 reports syntax errors itself
+        for finding in scan.findings:
+            yield finding.literal.line, finding.literal.col, _message(finding), type(self)

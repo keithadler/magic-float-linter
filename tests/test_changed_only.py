@@ -92,3 +92,13 @@ def test_bad_since_ref_is_named(tmp_path, capsys):
     (tmp_path / "p.py").write_text("x = 1\n")
     assert main([str(tmp_path), "--changed-only", "--since", "nope"]) == 2
     assert "unknown git revision 'nope'" in capsys.readouterr().err
+
+
+def test_paths_in_two_repositories(tmp_path, capsys):
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        _init_repo(tmp_path / name)
+        (tmp_path / name / f"{name}.py").write_text("R = 0.017453292519943295\n")
+    assert main([str(tmp_path / "one"), str(tmp_path / "two"), "--changed-only"]) == 1
+    out = capsys.readouterr().out
+    assert "one.py" in out and "two.py" in out

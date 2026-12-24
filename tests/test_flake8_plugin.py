@@ -89,3 +89,33 @@ def test_flake8_actually_discovers_the_plugin(tmp_path):
     )
     assert "EXA001" in result.stdout
     assert result.returncode == 1
+
+
+def test_unusable_config_is_reported_not_raised(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[tool.exact]\nmin_surplus = "2"\n')
+    f = tmp_path / "m.py"
+    f.write_text("FULL = 3.141592653589793\n")
+    (result,) = ExactChecker(tree=None, filename=str(f), lines=None).run()
+    assert result[2].startswith("EXA900") and "min_surplus must be a number" in result[2]
+
+
+def test_suggestion_fits_the_imports():
+    (result,) = _run(["import numpy as np\n", "FULL = 3.141592653589793\n"])
+    assert result[2].endswith("suggest np.pi")
+
+
+def test_syntax_error_is_left_to_flake8():
+    assert _run(["def broken(:\n"]) == []
+
+
+def test_excluded_files_are_excluded_here_too(tmp_path):
+    (tmp_path / "vendored").mkdir()
+    (tmp_path / "tests").mkdir()
+    files = [tmp_path / "vendored" / "m.py", tmp_path / "tests" / "m.py", tmp_path / "m.py"]
+    for file in files:
+        file.write_text("FULL = 3.141592653589793\n")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.exact]\nexclude = ["vendored"]\nexclude_tests = true\n'
+    )
+    found = [len(list(ExactChecker(None, str(file)).run())) for file in files]
+    assert found == [0, 0, 1]

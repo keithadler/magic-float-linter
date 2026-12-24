@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import pytest
+
 from exact_linter.cli import main
-from exact_linter.config import load_config
+from exact_linter.config import ConfigError, load_config
 
 PLANTED = "RAD_PER_DEG = 0.017453292519943295\n"
 
@@ -99,10 +101,14 @@ def test_cli_select_beats_config(tmp_path, capsys):
     assert main([str(tmp_path), "--select", "recognized"]) == 1
 
 
-def test_config_bad_toml_is_ignored(tmp_path):
+def test_config_bad_toml_is_an_error(tmp_path, capsys):
+    # it may hold settings that would have failed the check, so carrying on
+    # with the defaults would be reporting success on something never tried
     (tmp_path / "pyproject.toml").write_text("this is [not toml")
-    config = load_config(tmp_path)
-    assert config.min_surplus is None
+    with pytest.raises(ConfigError, match="invalid TOML"):
+        load_config(tmp_path)
+    assert main([str(tmp_path)]) == 2
+    assert "invalid TOML" in capsys.readouterr().err
 
 
 def test_load_config_from_file_path(tmp_path):
@@ -155,3 +161,57 @@ def test_custom_constant_truncation_detected(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "PLASTIC_NUMBER" in out
     assert "TRUNCATED" in out
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ('exclude = "vendored/*"', "exclude must be a list of strings"),
+        ('min_surplus = "2"', "min_surplus must be a number"),
+        ("min_surplus = true", "min_surplus must be a number"),
+        ("min_digits = 0", "min_digits must be a whole number"),
+        ("min_digits = 6.5", "min_digits must be a whole number"),
+        ('exclude_tests = "no"', "exclude_tests must be true or false"),
+        ('select = ["truncation"]', "unknown finding code 'truncation'"),
+        ('exlude = ["vendored/*"]', "did you mean 'exclude'"),
+        ("constants = 5", "constants must be a table"),
+        ("constants = { K = 1.5 }", "constants.K must look like"),
+        ('constants = { K = { value = "x" } }', "constants.K.value must be a nonzero number"),
+        ('constants = { K = { value = "nan" } }', "constants.K.value must be a nonzero number"),
+        ('constants = { K = { value = "1.5", notes = "" } }', "constants.K has no setting"),
+        ('constants = { K = { value = "1.5", note = 1 } }', "constants.K.note must be a string"),
+    ],
+)
+def test_unusable_setting_is_an_error(tmp_path, capsys, setting, message):
+    (tmp_path / "pyproject.toml").write_text(f"[tool.exact]\n{setting}\n")
+    (tmp_path / "p.py").write_text(PLANTED)
+    assert main([str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert message in err
+    assert "pyproject.toml" in err
+
+
+def test_exclude_is_relative_to_the_project(tmp_path, monkeypatch, capsys):
+    vendored = tmp_path / "src" / "vendored" / "deep"
+    vendored.mkdir(parents=True)
+    (vendored / "v.py").write_text(PLANTED)
+    for pattern in ("src/vendored", "src/vendored/", "src/vendored/*", "vendored", "v.py"):
+        (tmp_path / "pyproject.toml").write_text(f'[tool.exact]\nexclude = ["{pattern}"]\n')
+        for start in (tmp_path, tmp_path / "src", vendored):
+            monkeypatch.chdir(start)
+            assert main(["."]) == 0, (pattern, start)
+
+
+def test_exclude_ignores_directories_above_the_project(tmp_path, capsys):
+    project = tmp_path / "vendored" / "project"
+    project.mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[tool.exact]\nexclude = ["vendored/*"]\n')
+    (project / "p.py").write_text(PLANTED)
+    assert main([str(project)]) == 1
+
+
+def test_project_constant_in_a_sequence(tmp_path, capsys):
+    (tmp_path / "pyproject.toml").write_text(CUSTOM_CONSTANT)
+    (tmp_path / "p.py").write_text("W = [1.0, 1.3247179572447460, 0.3333333333333333, 0.5]\n")
+    main([str(tmp_path)])
+    assert "[1.0, PLASTIC_NUMBER, 1 / 3, 0.5]" in capsys.readouterr().out
