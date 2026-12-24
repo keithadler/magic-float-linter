@@ -16,6 +16,7 @@ from pathlib import Path
 from .baseline import finding_key, load_baseline, write_baseline
 from .confidence import DEFAULT_MIN_SURPLUS
 from .config import load_config
+from .expr import evaluate
 from .extract import extract_file_info
 from .gitutil import changed_lines, line_is_changed
 from .idioms import idiomatic
@@ -165,7 +166,7 @@ def _run_fixes(findings: list[Finding], fix_truncated: bool, diff: bool) -> int:
             continue
         if fix_truncated:
             for line, old, new in result.changes:
-                if float(old) != _safe_eval(new):
+                if float(old) != evaluate(new):
                     value_changes.append((file, line, old, new))
         if diff:
             sys.stdout.writelines(
@@ -228,15 +229,6 @@ def resolve_allowed_codes(
         allowed = frozenset(CODES if allowed is None else allowed) - frozenset(ignore)
 
     return allowed, None
-
-
-def _safe_eval(expr: str) -> float:
-    import math
-
-    try:
-        return float(eval(expr, {"__builtins__": {}, "math": math}))
-    except Exception:
-        return float("nan")
 
 
 def _run_identify(argv: Sequence[str]) -> int:
