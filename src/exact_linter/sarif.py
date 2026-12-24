@@ -3,97 +3,125 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
 
-from . import __version__
-from .report import Finding, SequenceFinding
+from ._version import __version__
+from .report import Finding, SequenceFinding, describe_precision
 
-_RULES = (
-    {
-        "id": "recognized-constant",
-        "name": "RecognizedConstant",
-        "shortDescription": {"text": "Float literal is a known exact constant"},
-        "helpUri": "https://github.com/keithadler/magic-float-linter",
-        "defaultConfiguration": {"level": "note"},
-    },
-    {
-        "id": "truncated-constant",
-        "name": "TruncatedConstant",
-        "shortDescription": {
-            "text": "Float literal is a known constant typed with fewer digits than a float holds"
-        },
-        "helpUri": "https://github.com/keithadler/magic-float-linter",
-        "defaultConfiguration": {"level": "warning"},
-    },
-    {
-        "id": "recognized-sequence",
-        "name": "RecognizedSequence",
-        "shortDescription": {"text": "Every element of this sequence is an exact rational or constant"},
-        "helpUri": "https://github.com/keithadler/magic-float-linter",
-        "defaultConfiguration": {"level": "note"},
-    },
-)
+_HOMEPAGE = "https://github.com/keithadler/magic-float-linter"
 
 
-def render_sarif(findings: list[Finding], sequence_findings: list[SequenceFinding] | None = None) -> str:
+def _rule(rule_id: str, name: str, level: str, summary: str, advice: str) -> dict[str, Any]:
+    return {
+        "id": rule_id,
+        "name": name,
+        "shortDescription": {"text": summary},
+        "fullDescription": {"text": f"{summary}. {advice}"},
+        "help": {"text": advice},
+        "helpUri": _HOMEPAGE,
+        "defaultConfiguration": {"level": level},
+    }
+
+
+# finding code -> rule
+_RULES = {
+    "recognized": _rule(
+        "recognized-constant",
+        "RecognizedConstant",
+        "note",
+        "Float literal is a known exact constant",
+        "Write the exact form so that readers can see what the number is.",
+    ),
+    "truncated": _rule(
+        "truncated-constant",
+        "TruncatedConstant",
+        "warning",
+        "Float literal is a known constant typed with fewer digits than a float holds",
+        "Write the exact form to get the lost precision back.",
+    ),
+    "near-miss": _rule(
+        "mistyped-constant",
+        "MistypedConstant",
+        "warning",
+        "Float literal is close to a known constant but has a wrong digit",
+        "Check the digits against the constant; this looks like a typing error.",
+    ),
+    "sequence": _rule(
+        "recognized-sequence",
+        "RecognizedSequence",
+        "note",
+        "Every element of this sequence is an exact rational or constant",
+        "Write the elements in exact form.",
+    ),
+}
+
+
+def _uri(file: Path) -> str:
+    """Relative to the working directory if possible: code scanning matches
+    results to files in the repository by relative path."""
+    if file.is_absolute():
+        try:
+            file = file.relative_to(Path.cwd())
+        except ValueError:
+            return file.as_uri()
+    return quote(file.as_posix())
+
+
+def _result(code: str, message: str, file: Path, region: dict[str, int]) -> dict[str, Any]:
+    return {
+        "ruleId": _RULES[code]["id"],
+        "ruleIndex": list(_RULES).index(code),
+        "level": _RULES[code]["defaultConfiguration"]["level"],
+        "message": {"text": message},
+        "locations": [
+            {"physicalLocation": {"artifactLocation": {"uri": _uri(file)}, "region": region}}
+        ],
+    }
+
+
+def render_sarif(
+    findings: Sequence[Finding], sequence_findings: Sequence[SequenceFinding] = ()
+) -> str:
     results = []
     for finding in findings:
-        lit, match = finding.literal, finding.match
-        truncated = match.truncated
-        message = f"{lit.text} is {match.form}; suggest {finding.suggestion}"
-        if truncated:
-            message += (
-                f" (accurate to only {match.matched_digits} digits;"
-                f" the exact form recovers ~{match.precision_lost} lost digits)"
+        literal, match = finding.literal, finding.match
+        if match.near_miss:
+            message = (
+                f"{literal.text} is likely a typo for {match.form};"
+                f" did you mean {finding.constant}?"
             )
-        results.append(
-            {
-                "ruleId": "truncated-constant" if truncated else "recognized-constant",
-                "level": "warning" if truncated else "note",
-                "message": {"text": message},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": lit.file.as_posix()},
-                            "region": {
-                                "startLine": lit.line,
-                                "startColumn": lit.col + 1,
-                                "endColumn": lit.col + 1 + len(lit.text),
-                            },
-                        }
-                    }
-                ],
-            }
-        )
-    for sf in sequence_findings or ():
-        seq, match = sf.sequence, sf.match
-        results.append(
-            {
-                "ruleId": "recognized-sequence",
-                "level": "note",
-                "message": {"text": f"this sequence is {match.name}; suggest {match.suggestion}"},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": seq.file.as_posix()},
-                            "region": {"startLine": seq.line, "startColumn": seq.col + 1},
-                        }
-                    }
-                ],
-            }
-        )
+        else:
+            message = f"{literal.text} is {match.form}; suggest {finding.suggestion}"
+        if match.truncated:
+            message += f" ({describe_precision(match)})"
+        region = {
+            "startLine": literal.line,
+            "startColumn": literal.col + 1,
+            "endColumn": literal.col + 1 + len(literal.text),
+        }
+        results.append(_result(match.code, message, literal.file, region))
+    for item in sequence_findings:
+        sequence = item.sequence
+        message = f"this sequence is {item.match.name}; suggest {item.suggestion}"
+        region = {"startLine": sequence.line, "startColumn": sequence.col + 1}
+        results.append(_result(item.match.code, message, sequence.file, region))
     document = {
-        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
                 "tool": {
                     "driver": {
                         "name": "exact",
-                        "informationUri": "https://github.com/keithadler/magic-float-linter",
+                        "informationUri": _HOMEPAGE,
                         "version": __version__,
-                        "rules": list(_RULES),
+                        "rules": list(_RULES.values()),
                     }
                 },
+                "columnKind": "unicodeCodePoints",
                 "results": results,
             }
         ],
