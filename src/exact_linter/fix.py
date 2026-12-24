@@ -18,16 +18,15 @@ Two levels of fix:
 from __future__ import annotations
 
 import ast
-import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .expr import evaluate
 from .report import Finding
 
 _OPERATOR_RE = re.compile(r"\s[-+*/]|\*\*")
 
-_MATH_NAMESPACE = {"__builtins__": {}, "math": math}
 _TRUNCATED_MAX_REL_ERROR = 1e-2  # sanity bound; the recognizer already matched
 
 
@@ -37,15 +36,6 @@ class FixResult:
     applied: int
     skipped: int
     changes: list[tuple[int, str, str]]  # (line, old_text, new_text)
-
-
-def _eval_math(expr: str) -> float | None:
-    """Value of an expression that uses only ``math`` and literals, or None."""
-    try:
-        value = eval(expr, _MATH_NAMESPACE)  # noqa: S307 - namespace has no builtins
-    except Exception:
-        return None
-    return float(value) if isinstance(value, (int, float)) else None
 
 
 def _has_operator(expr: str) -> bool:
@@ -81,7 +71,7 @@ def _replacement_for(finding: Finding, node: ast.Constant, parent: ast.AST | Non
                      fix_truncated: bool) -> str | None:
     """The exact replacement text for a literal, or None if it isn't fixable."""
     suggestion = finding.match.suggestion
-    value = _eval_math(suggestion)
+    value = evaluate(suggestion)
     if value is None:
         # references scipy/numpy or otherwise not math-evaluable: leave it,
         # rewriting would need an import we can't safely reason about
@@ -136,7 +126,7 @@ def fix_source(
         start, end = node.col_offset, node.end_col_offset
         original = line[start:end]
         # the safety net: only edit if the located span really is the literal
-        if _eval_math(original) is None or float(original) != float(finding.literal.text):
+        if evaluate(original) is None or float(original) != float(finding.literal.text):
             skipped += 1
             continue
         edits[node.lineno].append((start, end, replacement))

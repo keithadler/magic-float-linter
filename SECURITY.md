@@ -3,13 +3,22 @@
 ## Scope
 
 `exact` is a static linter. It parses Python source into an AST and inspects
-numeric literals; it does not import, execute, or evaluate the code it scans,
-and it makes no network calls. Its only runtime dependency is `mpmath`.
+numeric literals; it does not import, execute, or evaluate the code it scans or
+the settings it reads from `pyproject.toml`, and it makes no network calls. It
+runs `git` when asked for `--changed-only`. Its only runtime dependency is
+`mpmath` (and `tomli` on Python 3.10).
 
-The most plausible security-relevant defect would be a way to make `exact`
-crash, hang, or consume excessive resources on a crafted input file (a
-denial-of-service against a CI pipeline that runs it). If you find one, please
-report it.
+It should be safe to run on code you don't trust. Please report anything that
+breaks that: a source file, a `pyproject.toml`, or a file name that makes
+`exact` run code or write to a file it wasn't asked to fix. A crafted file that
+makes it crash, hang, or use excessive resources (a denial of service against a
+CI pipeline) counts too.
+
+## Supported versions
+
+Fixes go into the latest release. Versions before 0.3.0 should not be run on
+untrusted repositories: with `--fix`, a crafted `suggestion` in the scanned
+project's `[tool.exact.constants]` could execute code.
 
 ## A note on "magic constants as backdoors"
 
