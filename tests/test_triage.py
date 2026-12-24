@@ -32,4 +32,18 @@ def test_keeps_candidates():
     assert skip_reason(lit("3.14159265")) is None
     assert skip_reason(lit("6.02214076e23")) is None
     assert skip_reason(lit("0.017453292519943295")) is None
-    assert skip_reason(lit("0.123456789", sequence_size=2)) is None
+    assert skip_reason(lit("0.123456788", sequence_size=2)) is None
+
+
+def test_skips_placeholder_digits():
+    for text in ("0.123456789", "1.23456789", "0.0123456789", "5.12345678", "12345.6789"):
+        assert skip_reason(lit(text)) == "placeholder digits", text
+    for text in ("3.14159", "0.890129", "2.718281828459045", "1.4142135623730951"):
+        assert skip_reason(lit(text)) is None, text
+
+
+def test_skips_round_off_of_a_short_decimal():
+    for text in ("0.30000000000000004", "1.8200000000000001", "5.300000000000001"):
+        assert skip_reason(lit(text)) == "round-off of a short decimal", text
+    for text in ("0.3333333333333333", "0.6931471805599453", "0.45359237"):
+        assert skip_reason(lit(text)) is None, text

@@ -3,8 +3,8 @@
 Math entries are written as mpmath-evaluable expressions and computed at
 60 digits, so a match can be checked at whatever precision the source
 literal provides. Physical and unit-conversion entries are exact decimal
-strings (SI-defined values, CODATA recommended values, or exact conversion
-definitions).
+strings (SI-defined values, exact conversion definitions, and the CODATA
+recommended values listed, revision by revision, in codata.py).
 
 Growing this table is cheap but not free: the confidence score charges
 log10(table size) against every match, so each entry should plausibly
@@ -13,10 +13,14 @@ appear as a magic float in real code.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 import mpmath
+
+from .codata import CODATA
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,12 @@ class ConstantEntry:
     suggestion: str  # suggested replacement code
     note: str = ""
     decimal: str | None = None  # exact decimal string, for physical constants
+    superseded: bool = False  # was the recommended value once; no longer is
+
+    @property
+    def label(self) -> str:
+        """The form as shown to people: mpf(1)/20 is only there for mpmath."""
+        return re.sub(r"mpf\('?([\d.]+)'?\)", r"\1", self.form)
 
 
 MATH_ENTRIES: tuple[ConstantEntry, ...] = (
@@ -151,7 +161,7 @@ MATH_ENTRIES: tuple[ConstantEntry, ...] = (
     ),
     ConstantEntry(
         "1/(sqrt(2)*erfinv(mpf('0.5')))",
-        "scipy.stats.norm.ppf(0.75) ** -1",
+        "1 / scipy.stats.norm.ppf(0.75)",
         "MAD-to-sigma consistency factor (1.4826...)",
     ),
     ConstantEntry(
@@ -186,68 +196,31 @@ MATH_ENTRIES: tuple[ConstantEntry, ...] = (
     ConstantEntry("gamma(mpf(1)/4)", "math.gamma(1 / 4)"),
 )
 
-# Values that are exact by definition or CODATA-recommended; matched digit
+def _codata_entries() -> tuple[ConstantEntry, ...]:
+    entries = []
+    for constant in CODATA:
+        current_years, current = constant.revisions[-1]
+        entries.append(
+            ConstantEntry(constant.name, constant.suggestion, constant.unit, decimal=current)
+        )
+        for years, value in constant.revisions[:-1]:
+            entries.append(
+                ConstantEntry(
+                    f"{constant.name} (CODATA {years})",
+                    constant.suggestion,
+                    f"superseded; the current value (CODATA {current_years}) is {current}",
+                    decimal=value,
+                    superseded=True,
+                )
+            )
+    return tuple(entries)
+
+
+# Values that are exact by definition or known only as decimals; matched digit
 # strings rather than computed. The suggestion points at scipy.constants.
 PHYSICAL_ENTRIES: tuple[ConstantEntry, ...] = (
     ConstantEntry("speed of light c", "scipy.constants.c", "m/s, SI-defined", "299792458"),
     ConstantEntry("standard gravity g", "scipy.constants.g", "m/s^2, SI-defined", "9.80665"),
-    ConstantEntry("Avogadro N_A", "scipy.constants.N_A", "1/mol, SI-defined", "6.02214076e23"),
-    ConstantEntry("Boltzmann k", "scipy.constants.k", "J/K, SI-defined", "1.380649e-23"),
-    ConstantEntry(
-        "Boltzmann k in eV/K",
-        'scipy.constants.physical_constants["Boltzmann constant in eV/K"][0]',
-        "eV/K",
-        "8.617333262e-5",
-    ),
-    ConstantEntry("Planck h", "scipy.constants.h", "J s, SI-defined", "6.62607015e-34"),
-    ConstantEntry("reduced Planck hbar", "scipy.constants.hbar", "J s", "1.054571817e-34"),
-    ConstantEntry(
-        "elementary charge e",
-        "scipy.constants.e",
-        "C, SI-defined; also the eV in joules",
-        "1.602176634e-19",
-    ),
-    ConstantEntry("vacuum permittivity", "scipy.constants.epsilon_0", "F/m", "8.8541878128e-12"),
-    ConstantEntry("vacuum permeability", "scipy.constants.mu_0", "H/m", "1.25663706212e-6"),
-    ConstantEntry(
-        "Coulomb constant",
-        "1 / (4 * math.pi * scipy.constants.epsilon_0)",
-        "N m^2/C^2",
-        "8.9875517923e9",
-    ),
-    ConstantEntry("gas constant R", "scipy.constants.R", "J/(mol K)", "8.31446261815324"),
-    ConstantEntry(
-        "Stefan-Boltzmann sigma", "scipy.constants.sigma", "W/(m^2 K^4)", "5.670374419e-8"
-    ),
-    ConstantEntry("gravitational constant G", "scipy.constants.G", "m^3/(kg s^2)", "6.6743e-11"),
-    ConstantEntry(
-        "fine-structure constant", "scipy.constants.fine_structure", "", "0.0072973525693"
-    ),
-    ConstantEntry(
-        "inverse fine-structure constant",
-        "1 / scipy.constants.fine_structure",
-        "the famous 137",
-        "137.035999084",
-    ),
-    ConstantEntry("Rydberg constant", "scipy.constants.Rydberg", "1/m", "10973731.568160"),
-    ConstantEntry(
-        "Bohr radius",
-        'scipy.constants.physical_constants["Bohr radius"][0]',
-        "m",
-        "5.29177210903e-11",
-    ),
-    ConstantEntry(
-        "Wien displacement constant", "scipy.constants.Wien", "m K", "2.897771955e-3"
-    ),
-    ConstantEntry(
-        "Faraday constant",
-        'scipy.constants.physical_constants["Faraday constant"][0]',
-        "C/mol",
-        "96485.33212",
-    ),
-    ConstantEntry("electron mass", "scipy.constants.m_e", "kg", "9.1093837015e-31"),
-    ConstantEntry("proton mass", "scipy.constants.m_p", "kg", "1.67262192369e-27"),
-    ConstantEntry("atomic mass constant", "scipy.constants.m_u", "kg", "1.66053906660e-27"),
     # astronomy
     ConstantEntry("astronomical unit", "scipy.constants.au", "m, exact", "1.495978707e11"),
     ConstantEntry(
@@ -283,57 +256,6 @@ PHYSICAL_ENTRIES: tuple[ConstantEntry, ...] = (
     ),
 )
 
-# Superseded-but-was-correct CODATA values. The 2019 SI redefinition made k,
-# N_A, h, and e exact and changed the recommended values of everything
-# derived from them; earlier revisions are not typos or truncations of the
-# current value, they were the measured best estimate at the time. Recognized
-# explicitly (rather than left as "no confident match") so old code can be
-# told what it's carrying without being accused of a bug: the suggestion
-# points at today's value for anyone who wants to modernize deliberately,
-# never applied automatically (--fix only rewrites bit-identical matches, and
-# these aren't - the whole point is that they differ from the current value).
-# Confirmed present verbatim in astropy's codata2010.py during the corpus
-# study, real values from real widely-used code, not invented examples.
-HISTORICAL_PHYSICAL_ENTRIES: tuple[ConstantEntry, ...] = (
-    ConstantEntry(
-        "vacuum permittivity (CODATA 2010/2014)",
-        "scipy.constants.epsilon_0",
-        "superseded; current CODATA value is 8.8541878128e-12",
-        "8.854187817e-12",
-    ),
-    ConstantEntry(
-        "gas constant R (CODATA 2010)",
-        "scipy.constants.R",
-        "superseded; current CODATA value is 8.31446261815324"
-        " (exact since 2019, k and N_A are now both exact)",
-        "8.3144621",
-    ),
-    ConstantEntry(
-        "Bohr radius (CODATA 2010)",
-        'scipy.constants.physical_constants["Bohr radius"][0]',
-        "superseded; current CODATA value is 5.29177210903e-11",
-        "5.2917721092e-11",
-    ),
-    ConstantEntry(
-        "fine-structure constant (CODATA 2010)",
-        "scipy.constants.fine_structure",
-        "superseded; current CODATA value is 0.0072973525693",
-        "7.2973525698e-3",
-    ),
-    ConstantEntry(
-        "Stefan-Boltzmann sigma (CODATA 2010)",
-        "scipy.constants.sigma",
-        "superseded; current CODATA value is 5.670374419e-8",
-        "5.670373e-8",
-    ),
-    ConstantEntry(
-        "Wien displacement constant (CODATA 2010)",
-        "scipy.constants.Wien",
-        "superseded; current CODATA value is 2.897771955e-3",
-        "2.8977721e-3",
-    ),
-)
-
 _NAMESPACE_NAMES = (
     "pi",
     "e",
@@ -353,23 +275,40 @@ _NAMESPACE_NAMES = (
 )
 
 
-@lru_cache(maxsize=1)
-def table(
-    extra: tuple[ConstantEntry, ...] = (),
-) -> tuple[tuple[mpmath.mpf, ConstantEntry], ...]:
-    """The full lookup table as (high-precision value, entry) rows.
+@dataclass(frozen=True)
+class Row:
+    value: Any  # mpmath number, at 60 digits
+    approx: float  # the same value as a float, for a fast first comparison
+    entry: ConstantEntry
 
-    `extra` adds project-specific entries (from [tool.exact.constants]);
-    they must carry a decimal value string. Results are cached per extra
-    tuple, so pass the same tuple object between calls where possible.
-    """
-    rows: list[tuple[mpmath.mpf, ConstantEntry]] = []
+
+@lru_cache(maxsize=1)
+def _built_in_rows() -> tuple[Row, ...]:
+    rows = []
     with mpmath.workdps(60):
         namespace = {name: getattr(mpmath, name) for name in _NAMESPACE_NAMES}
         for entry in MATH_ENTRIES:
+            # these forms are the literals above, never anything a user supplies
             value = mpmath.mpf(eval(entry.form, {"__builtins__": {}}, namespace))
-            rows.append((value, entry))
-        for entry in PHYSICAL_ENTRIES + HISTORICAL_PHYSICAL_ENTRIES + extra:
+            rows.append(Row(value, float(value), entry))
+    return tuple(rows) + _decimal_rows(PHYSICAL_ENTRIES + _codata_entries())
+
+
+def _decimal_rows(entries: tuple[ConstantEntry, ...]) -> tuple[Row, ...]:
+    rows = []
+    with mpmath.workdps(60):
+        for entry in entries:
             if entry.decimal is not None:
-                rows.append((mpmath.mpf(entry.decimal), entry))
+                value = mpmath.mpf(entry.decimal)
+                rows.append(Row(value, float(value), entry))
     return tuple(rows)
+
+
+@lru_cache(maxsize=16)
+def table(extra: tuple[ConstantEntry, ...] = ()) -> tuple[Row, ...]:
+    """The full lookup table.
+
+    `extra` adds project-specific entries (from [tool.exact.constants]); they
+    must carry a decimal value string.
+    """
+    return _built_in_rows() + _decimal_rows(extra)

@@ -107,15 +107,15 @@ def test_full_precision_rational_is_not_near_miss():
 def test_rational_near_miss_empirical_false_positive_rate():
     # regression test for the validation done before shipping this feature:
     # 20000 genuinely random mantissas at 5-12 digits produced 2 rational
-    # near-miss hits (0.01%), both right at the surplus threshold - matching
-    # what the confidence formula predicts, not a leak. This test just
-    # re-checks the same two recorded examples stay correctly classified,
-    # as a canary if the formula's calibration ever drifts.
-    for text, form in (("0.44578317", "37/83"), ("0.555560", "5/9")):
-        m = recognize(text)
-        assert m is not None, text
-        assert m.tier == "rational", text
-        assert m.form == form, text
+    # near-miss hits (0.01%), both right at the surplus threshold. Since then a
+    # near-miss has to clear the bar by a digit more, because it accepts ten
+    # times as many values as a faithful rendering does. That rejects the
+    # first of the two, which was a coincidence, and keeps the simpler second.
+    assert recognize("0.44578317") is None  # not 37/83
+    m = recognize("0.555560")
+    assert m is not None
+    assert m.tier == "rational"
+    assert m.form == "5/9"
 
 
 def test_cli_reports_near_miss_as_likely_typo(tmp_path, capsys):
@@ -152,3 +152,17 @@ def test_near_miss_github_format_is_warning(tmp_path, capsys):
     out = capsys.readouterr().out
     assert out.startswith("::warning ")
     assert "likely a typo for e" in out
+
+
+def test_fold_is_compared_at_the_precision_of_the_literal():
+    # 1 - 0.0594592 agrees with 1 - 0.0594631 to six digits, but the literals
+    # themselves share only four; both were reported as typos once
+    assert recognize("5.94592e-2") is None
+    assert recognize("0.618049") is None
+    # the real thing still is recognized
+    assert recognize("0.618034").form == "1/phi"
+
+
+def test_one_minus_a_tiny_constant_is_not_a_finding():
+    for text in ("0.999999", "0.9999999", "0.99999999995", "0.9999999999999998"):
+        assert recognize(text) is None

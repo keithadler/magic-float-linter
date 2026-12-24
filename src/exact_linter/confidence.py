@@ -10,21 +10,20 @@ likely coincidences.
 from __future__ import annotations
 
 import math
-import re
 
 DEFAULT_MIN_SURPLUS = 2.0
 
-# effective log10 of the number of candidate expressions the PSLQ tier
-# searches (coefficient combinations over the constant basis)
-PSLQ_SEARCH_DIGITS = 6.0
+# effective log10 of the number of candidate expressions the integer-relation
+# searches cover between them, beyond what the cost of the expression pays for
+RELATION_SEARCH_DIGITS = 6.0
 
 # folding (direct, reciprocal, complement, shift) searches the table 4x
 # over, so charge log10(4) for whichever fold produced the match
 FOLD_PENALTY = math.log10(4)
 
-
-def integer_digit_cost(expr: str) -> int:
-    return sum(len(group) for group in re.findall(r"\d+", expr))
+# a near-miss accepts values up to ten units off in the last digit, not just the
+# one or two faithful renderings, so a tenth of the evidence is gone
+NEAR_MISS_PENALTY = 1.0
 
 
 def table_surplus(digits: int, table_size: int) -> float:
@@ -39,17 +38,5 @@ def rational_surplus(digits: int, numerator: int, denominator: int) -> float:
     return digits - len(str(abs(numerator))) - 2 * len(str(denominator))
 
 
-def pslq_surplus(digits: int, expr: str) -> float:
-    names = len(re.findall(r"[a-zA-Z_]+", expr))
-    return digits - integer_digit_cost(expr) - names - PSLQ_SEARCH_DIGITS
-
-
-# same order as the additive PSLQ tier: a handful of small-integer bases,
-# searched over rational exponents
-LOGSPACE_SEARCH_DIGITS = 6.0
-
-
-def logspace_surplus(digits: int, exponent_cost: int) -> float:
-    # the "1" mirrors pslq_surplus's per-name charge: pi is the only named
-    # constant this tier uses (and is always present, by construction)
-    return digits - exponent_cost - 1 - LOGSPACE_SEARCH_DIGITS
+def search_surplus(digits: int, cost: int) -> float:
+    return digits - cost - RELATION_SEARCH_DIGITS

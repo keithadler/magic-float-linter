@@ -1,90 +1,84 @@
-"""Monte Carlo calibration check for the confidence-surplus formula.
+"""Monte Carlo calibration check for the evidence score ("surplus").
 
-Claim under test: a match reported with surplus S corresponds to roughly a
-10**-S chance of being a coincidence. This generates genuinely random
-d-significant-digit literals (not derived from any constant), runs the real
-recognize() pipeline - every tier, exactly as a user experiences it - with
-the confidence gate disabled (min_surplus=-100), and records how often, and
-at what reported surplus, it finds "something" anyway. Every hit here is a
-coincidence by construction, since the input is pure noise.
+Claim under test: a match reported with surplus S is a coincidence with a
+probability of roughly 10**-S or less. This runs the real recognize() pipeline
+on random literals, which are not derived from any constant, with the evidence
+gate disabled, and counts how often it finds "something" anyway and at what
+surplus. Every hit is a coincidence, since the input is noise.
 
 Usage: python scripts/calibration_sweep.py [--quick]
 
-See docs/confidence-calibration.md for the full write-up of a real run
-(42,000 trials, ~5 minutes). --quick runs a much smaller sweep (~30s) for a
-sanity check rather than a publishable result.
+See docs/confidence-calibration.md for the write-up of a full run. --quick runs
+a fortieth of it, as a sanity check rather than a publishable result.
 """
 
 from __future__ import annotations
 
+import os
 import random
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 
 from exact_linter.recognize import recognize
 
-random.seed(20260707)
-
-# trial counts scaled down as per-call cost grows: a 16-digit call is ~40x a
-# 6-digit call, dominated by the log-space tier's PSLQ search at high precision
-FULL_PLAN = [
-    (6, 8000), (7, 8000), (8, 6000), (9, 5000), (10, 4000),
-    (11, 3000), (12, 2500), (13, 2000), (14, 1500), (15, 1200), (16, 800),
-]
-QUICK_PLAN = [(d, max(50, n // 40)) for d, n in FULL_PLAN]
-
+SEED = 20261223
+FULL_TRIALS = 20_000  # per digit count
+DIGITS = range(6, 18)
 THRESHOLDS = [0, 1, 2, 3, 4, 5, 6, 8, 10]
+CHUNK = 500
 
 
-def rand_literal(digits: int) -> str:
-    mantissa = random.randint(10 ** (digits - 1), 10**digits - 1)
+def rand_literal(rng: random.Random, digits: int) -> str:
+    mantissa = rng.randint(10 ** (digits - 1), 10**digits - 1)
     # vary the decimal point position - real code's magic-float candidates
     # span a wide range of magnitudes, not just "0.xxxxx"
-    shift = random.randint(-2, 3)
+    shift = rng.randint(-2, 3)
     if shift <= 0:
         return f"0.{'0' * -shift}{mantissa}"
-    s = str(mantissa)
-    if shift >= len(s):
-        return f"{mantissa}{'0' * (shift - len(s) + 1)}.0"
-    return f"{s[:shift]}.{s[shift:]}"
+    text = str(mantissa)
+    return f"{text[:shift]}.{text[shift:]}"
+
+
+def run_chunk(job: tuple[int, int, int]) -> list[tuple[int, str, str, str, str, float]]:
+    digits, chunk, trials = job
+    rng = random.Random(f"{SEED}/{digits}/{chunk}")  # the same whatever the core count
+    hits = []
+    for _ in range(trials):
+        text = rand_literal(rng, digits)
+        match = recognize(text, min_surplus=-100.0)
+        if match is not None:
+            hits.append((digits, text, match.tier, match.code, match.form, match.surplus))
+    return hits
 
 
 def main() -> None:
-    plan = QUICK_PLAN if "--quick" in sys.argv else FULL_PLAN
-    results = []
-    t_start = time.perf_counter()
-    for digits, n in plan:
-        hits = []
-        for _ in range(n):
-            text = rand_literal(digits)
-            m = recognize(text, min_surplus=-100.0)
-            if m is not None:
-                hits.append({"text": text, "tier": m.tier, "surplus": m.surplus, "form": m.form})
-        results.append({"digits": digits, "trials": n, "hits": hits})
-        elapsed = time.perf_counter() - t_start
-        print(
-            f"digits={digits:2d}  trials={n:5d}  hits={len(hits):4d}  elapsed={elapsed:6.1f}s",
-            flush=True,
-        )
+    trials = FULL_TRIALS // 40 if "--quick" in sys.argv else FULL_TRIALS
+    jobs = [(d, c, CHUNK) for d in DIGITS for c in range(trials // CHUNK)]
+    total = sum(job[2] for job in jobs)
+    started = time.perf_counter()
+    with ProcessPoolExecutor() as pool:
+        hits = [hit for found in pool.map(run_chunk, jobs) for hit in found]
+    elapsed = time.perf_counter() - started
+    print(f"{total} random literals in {elapsed:.0f}s on {os.cpu_count()} cores\n")
 
-    total_trials = sum(r["trials"] for r in results)
-    all_hits = [h for r in results for h in r["hits"]]
-
-    print()
-    print(f"total trials: {total_trials}, total hits (any surplus, incl. negative): {len(all_hits)}")
-    print()
-    print(f"{'surplus >=':>10} | {'predicted 10^-S':>16} | {'empirical rate':>16} | {'count':>8} | verdict")
+    print("| surplus >= | predicted (10^-S) | observed | count |")
+    print("|---|---|---|---|")
     for s in THRESHOLDS:
-        count = sum(1 for h in all_hits if h["surplus"] >= s)
-        empirical = count / total_trials
-        predicted = 10**-s
-        verdict = "OK (conservative)" if empirical <= predicted * 3 or count == 0 else "CHECK - leaky?"
-        print(f"{s:>10} | {predicted:>16.2e} | {empirical:>16.2e} | {count:>8} | {verdict}")
+        count = sum(hit[5] >= s for hit in hits)
+        verdict = "" if count / total <= 10**-s else "  <- MORE THAN PREDICTED"
+        print(f"| {s} | {10.0**-s:.0e} | {count / total:.1e} | {count} |{verdict}")
 
-    print()
-    tier_counts = Counter(h["tier"] for h in all_hits if h["surplus"] >= 0)
-    print("tier breakdown of hits with surplus >= 0:", dict(tier_counts))
+    reported = [hit for hit in hits if hit[5] >= 2]
+    print("\nReported at the default threshold, by number of digits:")
+    by_digits = Counter(hit[0] for hit in reported)
+    print("| digits | false matches | of |\n|---|---|---|")
+    for d in DIGITS:
+        print(f"| {d} | {by_digits[d]} | {trials} |")
+    print("\nby tier and code:", dict(Counter((hit[2], hit[3]) for hit in reported)))
+    for hit in sorted(reported, key=lambda hit: -hit[5]):
+        print(f"  surplus={hit[5]:.2f}  {hit[2]:9s} {hit[3]:10s} {hit[1]:>20s} = {hit[4]}")
 
 
 if __name__ == "__main__":
