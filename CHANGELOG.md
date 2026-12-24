@@ -1,6 +1,90 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.3.0 (unreleased)
+
+A release about trust: `--fix` that can't break a file, checks that can't pass by
+accident, and an engine that is faster and claims less without cause.
+
+### Security
+
+- **Settings in `pyproject.toml` can no longer run code.** With `--fix`, a crafted
+  `suggestion` in `[tool.exact.constants]` could execute commands, so fixing an untrusted
+  repository was not safe. Suggestions are now evaluated by a small arithmetic
+  interpreter that knows numbers, operators and a list of `math` functions, and nothing
+  else.
+
+### `--fix`
+
+Every rewrite is now proven before it is written: the new source is parsed, and must be
+the old syntax tree with only the intended numbers replaced. These used to leave a file
+that was broken or did something else:
+
+- a non-ASCII name before the literal on the same line
+- `math` imported under another name, only inside a function, or below the literal; or
+  an import on the literal's own line
+- a loop variable, function, global or other module called `math`
+- a method call on the literal, or a keyword right behind it: `3.14...if x else y`
+- a literal inside an f-string, where `f"{x=}"` prints the expression itself
+
+Also:
+
+- More is fixed. When one spelling of a constant is a last digit off, another that
+  matches is used, and files in encodings other than UTF-8 are handled.
+- `--diff` works on its own, and prints a patch that applies and nothing else.
+
+### Checks that could pass without checking
+
+A path that doesn't exist, a `pyproject.toml` that can't be parsed and a misspelled
+setting were all ignored, and the check passed. These, an unusable setting, an unknown git
+revision and a damaged baseline now exit with code 2 and say what is wrong.
+
+- A file that can't be parsed or decoded is reported on stderr, not skipped in silence.
+- Files named on the command line are checked whatever their extension, and files with a
+  byte order mark are checked.
+- `--changed-only` sees changes in files with spaces or accents in their name, and works
+  before the first commit. With `--since REF` it compares with the branch point, so
+  changes others made on `REF` are not reported as yours.
+- Baselines record paths relative to the baseline file, so they apply however `exact` is
+  started. Existing baselines still work.
+- `exclude` patterns are relative to `pyproject.toml` and may name a directory. The
+  flake8 plugin honors them, and `exclude_tests`.
+- GitHub Action: `fail-on-findings: false` no longer hides a check that could not run.
+
+### Recognition
+
+- **Much faster.** The relation searches use lattice reduction against bases prepared in
+  advance, and larger projects are scanned on all cores by default. Scanning SciPy went
+  from 404 seconds to 10 on a 12-core Mac.
+- **Finds more**: `log2` and `log10` of rationals, powers of e, exponentials of fractions
+  of pi, larger multiples, and values where arithmetic left the last digit off, such as
+  a computed `math.sqrt(2 * math.pi)`.
+- **Every CODATA revision from 1986 to 2022** for 24 physical constants, so an older
+  value is named as such and not called truncated.
+- **Fewer false positives**: placeholders like `1.23456789`, round-off like
+  `1.8200000000000001`, values such as `0.618049` that only resemble a constant minus
+  one, and measured constants with digits of no known edition are no longer reported.
+- Suggestions read as a person would write them, `350 * math.pi` and not
+  `2*5**2*7*math.pi`, and use the names in scope: `np.pi`, `sc.c`.
+
+### Also
+
+- `--version`, and `python -m exact_linter`.
+- `exact identify` takes negative numbers and knows the project's constants.
+- SARIF: likely typos have their own rule, `mistyped-constant`; columns and paths are
+  right for non-ASCII lines and file names with spaces.
+- Python 3.15 is supported, and CI covers 3.10 to 3.15 and runs `mypy --strict`.
+- The README is shorter; [the guide](docs/guide.md) and
+  [how it works](docs/how-it-works.md) have the details.
+
+### Upgrading
+
+- Exit code 2 now covers the problems listed above. If CI starts failing with it, the
+  check was not doing what it seemed to.
+- `--jobs` now defaults to 0, meaning automatic. Use `--jobs 1` for one process.
+- `exact file --diff` without `--fix` used to list findings and now shows the diff.
+- In SARIF, the rule for likely typos has changed.
+
+## 0.2.0 (2026-07-07)
 
 Everything since 0.1.0. The engine, the CLI surface, and the constant table
 all grew substantially; this is effectively the tool's first "real" release.
