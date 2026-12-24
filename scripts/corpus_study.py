@@ -14,10 +14,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from exact_linter.cli import iter_python_files
-from exact_linter.extract import extract_file
-from exact_linter.recognize import recognize
-from exact_linter.triage import skip_reason
+from exact_linter.discover import iter_python_files
+from exact_linter.scan import scan_file
 
 
 def scan_package(name: str) -> dict | None:
@@ -36,16 +34,14 @@ def scan_package(name: str) -> dict | None:
     literals = 0
     forms: Counter[str] = Counter()
     for file in iter_python_files([str(pkg_dir)]):
-        for literal in extract_file(file):
-            literals += 1
-            if literal.suppressed or skip_reason(literal) is not None:
-                continue
-            match = recognize(literal.text)
-            if match is None:
-                continue
-            findings += 1
-            truncated += match.truncated
-            forms[match.form] += 1
+        scan = scan_file(file)
+        if scan.error is not None:
+            print(f"  (not checked: {file}: {scan.error})", file=sys.stderr)
+        literals += len(scan.findings) + sum(scan.skipped.values())
+        findings += len(scan.findings)
+        for finding in scan.findings:
+            truncated += finding.match.code == "truncated"
+            forms[finding.match.form] += 1
     return {
         "name": name,
         "version": version,

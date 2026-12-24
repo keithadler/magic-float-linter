@@ -33,13 +33,16 @@ _RULES: dict[tuple[str, str], str] = {
 }
 
 
+def idiom_template(match: Match, literal: FloatLiteral) -> str | None:
+    """The rule that applies to a literal, with "{other}" for its operand."""
+    if not literal.other_operand:
+        return None
+    return _RULES.get((match.form, literal.op))
+
+
 def idiomatic(match: Match, literal: FloatLiteral) -> str | None:
     """An idiomatic replacement for the literal's whole enclosing operation,
     or None when no rule applies. Note the returned expression replaces the
     entire `<other> <op> <literal>` expression, not just the literal."""
-    if not literal.other_operand:
-        return None
-    template = _RULES.get((match.form, literal.op))
-    if template is None:
-        return None
-    return template.format(other=literal.other_operand)
+    template = idiom_template(match, literal)
+    return template and template.format(other=literal.other_operand)

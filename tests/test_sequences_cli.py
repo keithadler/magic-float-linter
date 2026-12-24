@@ -101,3 +101,11 @@ def test_sequences_jobs_parallel_matches_serial(tmp_path, capsys):
     main([str(tmp_path), "--exit-zero", "--json", "--jobs", "2"])
     parallel = json.loads(capsys.readouterr().out)
     assert len(serial["sequences"]) == len(parallel["sequences"]) == 4
+
+
+def test_sequence_can_be_suppressed(tmp_path, capsys):
+    row = "W = [0.16666666666666666, 0.3333333333333333, 0.3333333333333333, 0.16666666666666666]"
+    for comment, reported in (("", True), ("  # exact: ignore[sequence]", False), ("  # exact: ignore", False)):
+        (tmp_path / "m.py").write_text(f"{row}{comment}\n")
+        main([str(tmp_path)])
+        assert ("RK4" in capsys.readouterr().out) is reported, comment

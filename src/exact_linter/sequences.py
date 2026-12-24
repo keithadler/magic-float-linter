@@ -2,12 +2,11 @@
 rational or known constant, e.g. a Runge-Kutta weight vector or a run of
 reciprocal factorials.
 
-This is currently the tool's biggest blind spot: triage.py skips individual
-literals inside a long sequence outright, on the theory that data tables
-(measured samples, lookup tables) aren't "magic floats". That's the right
-call for a single element in isolation - but a sequence where *every*
-element is independently exact, unlike arbitrary measured data, really is
-worth surfacing as a unit. The bar is strict on purpose: one unexplained
+triage.py skips individual literals inside a long sequence outright, on the
+theory that data tables (measured samples, lookup tables) aren't "magic
+floats". That's the right call for a single element in isolation - but a
+sequence where *every* element is independently exact, unlike arbitrary
+measured data, really is worth surfacing as a unit. The bar is strict on purpose: one unexplained
 element sinks the whole sequence, so this never fires on real data tables
 that merely contain a few round-looking numbers by chance.
 """
@@ -18,6 +17,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import factorial
 
+from .constants import ConstantEntry
 from .extract import NumericSequence
 from .recognize import Match, recognize
 from .triage import MAX_DATA_SEQUENCE, MAX_SMALL_INTEGRAL, significant_digits
@@ -95,7 +95,7 @@ def _agrees_with_fraction(text: str, target: Fraction) -> bool:
     digits = significant_digits(text)
     if digits < MIN_NAMED_MATCH_DIGITS:
         return False
-    tol = abs(target_f) * 10 ** (1 - digits)
+    tol: float = abs(target_f) * 10 ** (1 - digits)
     return abs(value - target_f) <= tol
 
 
@@ -142,7 +142,11 @@ def _named_match(elements: list[str]) -> str | None:
     return None
 
 
-def identify_sequence(seq: NumericSequence, min_surplus: float) -> SequenceMatch | None:
+def identify_sequence(
+    seq: NumericSequence,
+    min_surplus: float,
+    extra_entries: tuple[ConstantEntry, ...] = (),
+) -> SequenceMatch | None:
     """Recognize a whole sequence if every element is exact, or None."""
     if len(seq.elements) < MIN_SEQUENCE_LENGTH:
         return None
@@ -153,7 +157,7 @@ def identify_sequence(seq: NumericSequence, min_surplus: float) -> SequenceMatch
         if _is_trivially_exact(text):
             explanations.append(ElementExplanation(text, None))
             continue
-        match = recognize(text, min_surplus=min_surplus)
+        match = recognize(text, min_surplus=min_surplus, extra_entries=extra_entries)
         if match is None:
             return None  # one unexplained element sinks the whole sequence
         explanations.append(ElementExplanation(text, match))
@@ -168,5 +172,5 @@ def identify_sequence(seq: NumericSequence, min_surplus: float) -> SequenceMatch
         if not any(e.match is not None for e in explanations):
             return None
         name = "exact rational/constant sequence"
-    suggestion = "[" + ", ".join(e.match.suggestion if e.match else e.text for e in explanations) + "]"
-    return SequenceMatch(name=name, suggestion=suggestion, elements=tuple(explanations))
+    elements = ", ".join(e.match.suggestion if e.match else e.text for e in explanations)
+    return SequenceMatch(name=name, suggestion=f"[{elements}]", elements=tuple(explanations))
