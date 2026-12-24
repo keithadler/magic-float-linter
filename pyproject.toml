@@ -13,16 +13,24 @@ requires-python = ">=3.10"
 dependencies = ["mpmath>=1.3.0", "tomli>=2.0; python_version < '3.11'"]
 keywords = ["linter", "constants", "pslq", "static-analysis", "floating-point"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
+    "Framework :: Flake8",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Quality Assurance",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.4,<0.17", "flake8>=7"]
+dev = ["pytest>=8", "ruff>=0.4,<0.17", "flake8>=7", "mypy>=1.11"]
 
 [project.scripts]
 exact = "exact_linter.cli:main"
@@ -32,15 +40,28 @@ EXA = "exact_linter.flake8_plugin:ExactChecker"
 
 [project.urls]
 Homepage = "https://github.com/keithadler/magic-float-linter"
+Changelog = "https://github.com/keithadler/magic-float-linter/blob/main/CHANGELOG.md"
+Issues = "https://github.com/keithadler/magic-float-linter/issues"
 
 [tool.hatch.version]
 path = "src/exact_linter/_version.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "scripts", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/exact_linter"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = "mpmath"  # has no type information
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100
@@ -50,6 +71,5 @@ target-version = "py310"
 # State the rule set explicitly rather than inheriting ruff's default, which
 # is not stable across releases: 0.16 widened it to include isort, pylint,
 # flake8-simplify and flake8-blind-except, and CI started failing on code
-# that had not changed. The blind `except Exception` around eval()/pslq() is
-# deliberate - a linter must degrade to None, never crash on user input.
+# that had not changed.
 select = ["E4", "E7", "E9", "F"]

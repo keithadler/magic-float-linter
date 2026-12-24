@@ -4,6 +4,7 @@
   entry: exact
   language: python
   types: [python]
+  require_serial: true  # it spreads the work over the cores itself
 
 - id: exact-truncation
   name: exact (truncation only)
@@ -12,3 +13,4 @@
   args: [--truncation-only]
   language: python
   types: [python]
+  require_serial: true  # it spreads the work over the cores itself
