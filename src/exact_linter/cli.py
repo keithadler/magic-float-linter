@@ -13,7 +13,7 @@ from fnmatch import fnmatch
 from functools import partial
 from pathlib import Path
 
-from .baseline import finding_key, load_baseline, write_baseline
+from .baseline import BaselineError, load_baseline, write_baseline
 from .confidence import DEFAULT_MIN_SURPLUS
 from .config import load_config
 from .expr import evaluate
@@ -512,14 +512,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     excluded_baselined = 0
     if args.update_baseline:
-        written = write_baseline(args.baseline, findings, scan_root)
+        try:
+            written = write_baseline(args.baseline, findings)
+        except BaselineError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         print(f"baseline written to {args.baseline}: {written} entries.")
         return 0
     if args.baseline is not None:
-        known = load_baseline(args.baseline)
+        try:
+            known = load_baseline(args.baseline, scan_root)
+        except BaselineError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         kept = []
         for finding in findings:
-            if finding_key(finding, scan_root) in known:
+            if finding in known:
                 excluded_baselined += 1
             else:
                 kept.append(finding)
