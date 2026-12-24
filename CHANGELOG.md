@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-24)
 
 A release about trust: `--fix` that can't break a file, checks that can't pass by
 accident, and an engine that is faster and claims less without cause.

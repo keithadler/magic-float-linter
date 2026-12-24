@@ -33,12 +33,12 @@ than `math.pi / 180`. It is only less accurate.
 ## Install
 
 ```
-pip install "git+https://github.com/keithadler/magic-float-linter"
+pip install exact-linter
 ```
 
 Python 3.10 or later. The only runtime dependency is
-[mpmath](https://mpmath.org) (and `tomli` on Python 3.10). A PyPI release is planned,
-under the name `exact-linter`.
+[mpmath](https://mpmath.org) (and `tomli` on Python 3.10). The package is called
+`exact-linter`, the command `exact`.
 
 ## Use
 
@@ -125,7 +125,7 @@ exact . --baseline .exact-baseline.json                       # from then on
 ```
 
 SARIF output, configuration, project-specific constants and every flag are covered in
-[the guide](docs/guide.md).
+[the guide](https://github.com/keithadler/magic-float-linter/blob/main/docs/guide.md).
 
 ## How it can be sure
 
@@ -137,18 +137,18 @@ many digits of agreement can't be put down to chance. The default threshold is 2
 
 That is tested, not only argued. On 240,000 random numbers of 6 to 17 digits, `exact`
 reported 10, eight of them with 9 digits or fewer
-([method and results](docs/confidence-calibration.md)). On
-[100 popular non-numerical packages](docs/false-positive-audit-100.md), version 0.2
+([method and results](https://github.com/keithadler/magic-float-linter/blob/main/docs/confidence-calibration.md)). On
+[100 popular non-numerical packages](https://github.com/keithadler/magic-float-linter/blob/main/docs/false-positive-audit-100.md), version 0.2
 reported one number, a correct conversion factor in Django.
 
-[How it works](docs/how-it-works.md) explains the recognition engine: a table of
+[How it works](https://github.com/keithadler/magic-float-linter/blob/main/docs/how-it-works.md) explains the recognition engine: a table of
 constants, continued fractions, and integer-relation searches that find things like
 `math.sqrt((5 + math.sqrt(5)) / 10)`.
 
 ## What it has found
 
-Surveys of 200+ packages with version 0.2 ([scientific](docs/corpus-study.md),
-[more scientific](docs/scientific-corpus-study.md), [AI/ML](docs/ai-ml-corpus-study.md))
+Surveys of 200+ packages with version 0.2 ([scientific](https://github.com/keithadler/magic-float-linter/blob/main/docs/corpus-study.md),
+[more scientific](https://github.com/keithadler/magic-float-linter/blob/main/docs/scientific-corpus-study.md), [AI/ML](https://github.com/keithadler/magic-float-linter/blob/main/docs/ai-ml-corpus-study.md))
 turned up about a dozen genuine truncated constants, among them:
 
 - **SymPy**: `pi/180` as `0.0174533` in the AutoLev parser
@@ -182,7 +182,7 @@ precision of the calculation around it.
 ## Contributing
 
 Real findings and false positives are both very welcome; see
-[CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in the
-[changelog](CHANGELOG.md). Security reports: [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](https://github.com/keithadler/magic-float-linter/blob/main/CONTRIBUTING.md). Changes are listed in the
+[changelog](https://github.com/keithadler/magic-float-linter/blob/main/CHANGELOG.md). Security reports: [SECURITY.md](https://github.com/keithadler/magic-float-linter/blob/main/SECURITY.md).
 
 MIT license.
