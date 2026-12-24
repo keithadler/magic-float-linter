@@ -80,7 +80,7 @@ nine large, real-world codebases, a single finding, and that finding is a
 correct constant the library itself got right. Nothing to triage, nothing to
 suppress, no wall of noise for a team to wade through before they trust it.
 
-Combined with [the direct calibration check](docs/confidence-calibration.md)
+Combined with [the direct calibration check](confidence-calibration.md)
 (42,000 random literals, empirical false-positive rate below the formula's own
 prediction at every threshold), the accuracy story is now evidenced from three
 independent directions: the formula in isolation, ordinary application code, and
