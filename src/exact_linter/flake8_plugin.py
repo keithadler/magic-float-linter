@@ -21,7 +21,7 @@ from pathlib import Path
 from ._version import __version__
 from .config import Config, ConfigError, load_config
 from .discover import is_test_file
-from .report import Finding
+from .report import Finding, describe_typo
 from .scan import scan_source
 from .source import SourceError, read_source
 
@@ -35,10 +35,15 @@ def _message(finding: Finding) -> str:
     literal, match = finding.literal, finding.match
     prefix = f"{_FLAKE8_CODE[match.code]} {literal.text}"
     if match.near_miss:
-        return f"{prefix} looks like a typo for {match.form}; did you mean {finding.constant}?"
+        return f"{prefix} looks like a {describe_typo(match)}; did you mean {finding.constant}?"
     if match.truncated:
+        kept = (
+            "rounded to 32 bits"
+            if match.single
+            else f"accurate to only {match.matched_digits} digits"
+        )
         return (
-            f"{prefix} is {match.form}, accurate to only {match.matched_digits} digits"
+            f"{prefix} is {match.form}, {kept}"
             f" (~{match.precision_lost} lost); suggest {finding.constant}"
         )
     return f"{prefix} is {match.form}; suggest {finding.constant}"

@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ._version import __version__
-from .report import Finding, SequenceFinding, describe_precision
+from .report import Finding, SequenceFinding, describe_precision, describe_typo
 
 _HOMEPAGE = "https://github.com/keithadler/magic-float-linter"
 
@@ -90,7 +90,7 @@ def render_sarif(
         literal, match = finding.literal, finding.match
         if match.near_miss:
             message = (
-                f"{literal.text} is likely a typo for {match.form};"
+                f"{literal.text} is likely a {describe_typo(match)};"
                 f" did you mean {finding.constant}?"
             )
         else:

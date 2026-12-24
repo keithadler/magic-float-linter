@@ -48,7 +48,16 @@ class Finding:
         return self.idiomatic or self.constant
 
 
+def describe_typo(match: Match) -> str:
+    return f"typo for {match.form}{f' ({match.slip})' if match.slip else ''}"
+
+
 def describe_precision(match: Match) -> str:
+    if match.single:
+        return (
+            "rounded to a 32-bit float;"
+            f" the exact form recovers ~{match.precision_lost} lost digits"
+        )
     return (
         f"accurate to only {match.matched_digits} digits;"
         f" the exact form recovers ~{match.precision_lost} lost digits"
@@ -56,11 +65,15 @@ def describe_precision(match: Match) -> str:
 
 
 def describe_confidence(match: Match) -> str:
+    if match.slip:
+        return f"all other digits are those of {match.form}, surplus {match.surplus:.1f}"
     if match.near_miss:
         return (
             f"agrees with {match.form} to ~{match.matched_digits - 1} of"
             f" {match.matched_digits} digits, then diverges"
         )
+    if match.single:
+        return f"matches as closely as a 32-bit float can, surplus {match.surplus:.1f}"
     # past that, the literal may have more digits than carry information
     extent = "to" if match.matched_digits >= FLOAT_DIGITS else "all"
     noun = "digits" if extent == "to" else "given digits"
@@ -75,7 +88,8 @@ def _text_finding(finding: Finding) -> list[str]:
     hint = f"  ({finding.import_note})" if finding.import_note else ""
     lines = [f"{literal.file}:{literal.line}:{literal.col + 1}  {literal.text}{context}{marker}"]
     if match.near_miss:
-        lines.append(f"    ~ {match.form}: close to it, but a written digit is wrong (not just short)")
+        problem = match.slip or "a written digit is wrong (not just short)"
+        lines.append(f"    ~ {match.form}: close to it, but {problem}")
         lines.append(f"    suggestion: {finding.suggestion}{hint}  (did you mean this?)")
     else:
         lines.append(f"    = {match.form}{note}")
@@ -160,7 +174,7 @@ def render_github(
         level = "warning" if match.near_miss or match.truncated else "notice"
         if match.near_miss:
             message = (
-                f"{literal.text} is likely a typo for {match.form};"
+                f"{literal.text} is likely a {describe_typo(match)};"
                 f" did you mean {finding.constant}?"
             )
         else:

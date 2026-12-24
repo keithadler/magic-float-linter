@@ -9,19 +9,23 @@ a real bug, and it is reported as a truncation.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
+from struct import error as struct_error
+from struct import pack, unpack
 from typing import Any
 
 import mpmath
 
 from . import confidence
 from .constants import ConstantEntry, Row, table
-from .expr import as_operand, parse
+from .expr import as_operand
 from .search import notation, relations
-from .triage import evidence_digits
+from .slips import find_slip
+from .triage import evidence_digits, mantissa_digits
 
 PSLQ_MIN_DIGITS = 10  # relation searches need strong evidence; skip short literals
 LOGSPACE_MIN_DIGITS = 11
@@ -41,6 +45,17 @@ TRUNCATION_MIN_LOST = 3  # report truncation once this many digits are lost
 # a typo, so cap the digits a near-miss may have.
 NEAR_MISS_MAX_DIGITS = 12
 
+# Single-precision numbers print with up to nine digits, of which not quite the
+# first seven are those of the number that was meant.
+SINGLE_MIN_DIGITS = 7
+SINGLE_MAX_STEPS = 4  # what a few single-precision operations do to a value
+
+SLIP_DIGITS = 30  # digits of a constant to compare with; nobody types more
+
+# Constants that people type from memory. A slip in one of these is likelier than
+# in the rest of the table, and six digits are enough to tell: 3.14195 for pi.
+MEMORIZED = frozenset({"pi", "2*pi", "pi/180", "180/pi", "e", "sqrt(2)"})
+
 
 @dataclass(frozen=True)
 class Match:
@@ -55,6 +70,8 @@ class Match:
     # written digit is actually wrong (e.g. 2.71827 for e). Likely a typo,
     # not an honest truncation.
     near_miss: bool = False
+    slip: str = ""  # for a near-miss, what went wrong, if that much is clear
+    single: bool = False  # the literal is the constant as a 32-bit float prints
 
     @property
     def truncated(self) -> bool:
@@ -128,6 +145,43 @@ def _is_faithful(x: Any, true_value: Any, digits: int) -> bool:
     )
 
 
+def _single(value: float) -> float | None:
+    """The single-precision number nearest to value."""
+    try:
+        return float(unpack("<f", pack("<f", value))[0])
+    except (OverflowError, struct_error):
+        return None
+
+
+def _single_steps(x: Any, true_value: Any, digits: int) -> int | None:
+    """How many single-precision steps x is away from true_value, if x is a
+    printed single-precision number and that is few enough; else None.
+
+    NumPy prints np.float32(math.tau) as 6.2831855, though tau is 6.28318530...
+    Every digit there is as it should be: that is the nearest number there is.
+    """
+    if digits < SINGLE_MIN_DIGITS:
+        return None
+    written, nearest = _single(float(x)), _single(float(true_value))
+    if not written or not nearest or float(f"{written:.{digits - 1}e}") != float(x):
+        return None
+    step = mpmath.mpf(2) ** (mpmath.floor(mpmath.log(abs(nearest), 2)) - 23)
+    steps = abs(int(mpmath.nint((mpmath.mpf(written) - nearest) / step)))
+    return steps if steps <= SINGLE_MAX_STEPS else None
+
+
+def _renders(x: Any, true_value: Any, digits: int) -> bool | None:
+    """Whether x is a way of writing true_value down: rounded or cut off at some
+    digit, or as the nearest single-precision number. False if a digit is wrong,
+    and None if that cannot be told, because x looks like the result of a
+    single-precision calculation.
+    """
+    if _is_faithful(x, true_value, digits):
+        return True
+    steps = _single_steps(x, true_value, digits)
+    return False if steps is None else True if steps == 0 else None
+
+
 def _is_near_miss(x: Any, true_value: Any, digits: int) -> bool:
     """True if x is close to true_value (close enough to have matched) but is
     a *wrong* rendering of it - a written digit is actually incorrect. That is
@@ -137,7 +191,11 @@ def _is_near_miss(x: Any, true_value: Any, digits: int) -> bool:
     Only short literals qualify: a near-full-precision value a unit-in-the-
     last-place off a constant is a machine artifact, not a typo.
     """
-    return digits <= NEAR_MISS_MAX_DIGITS and not _is_faithful(x, true_value, digits)
+    return digits <= NEAR_MISS_MAX_DIGITS and _renders(x, true_value, digits) is False
+
+
+def _is_single(x: Any, true_value: Any, digits: int) -> bool:
+    return not _is_faithful(x, true_value, digits) and bool(_renders(x, true_value, digits))
 
 
 def _table_match(
@@ -154,7 +212,8 @@ def _table_match(
     if folded:
         surplus -= confidence.FOLD_PENALTY
     near_miss = _is_near_miss(x, true_value, digits)
-    if near_miss:
+    single = _is_single(x, true_value, digits)
+    if near_miss or single:
         surplus -= confidence.NEAR_MISS_PENALTY
     return Match(
         form=form,
@@ -167,6 +226,7 @@ def _table_match(
         # it against today's value would report a loss that never happened
         precision_lost=0 if entry.superseded else _precision_lost(x, true_value),
         near_miss=near_miss,
+        single=single,
     )
 
 
@@ -189,8 +249,8 @@ def _closest(
     for true_value, row in candidates:
         if not _agrees(x, true_value, digits):
             continue
-        faithful = _is_faithful(x, true_value, digits)
-        if row.entry.decimal is not None and not faithful:
+        faithful = _renders(x, true_value, digits)
+        if faithful is None or (row.entry.decimal is not None and not faithful):
             continue
         rank = (not faithful, row.entry.superseded, abs(x - true_value))
         if best is None or rank < best[0]:
@@ -198,22 +258,83 @@ def _closest(
     return None if best is None else (best[1], best[2])
 
 
-def _match_table(x: Any, digits: int, extra: tuple[ConstantEntry, ...] = ()) -> Match | None:
+class _Sorted:
+    """Table rows by some estimate of a value, to find those near a number."""
+
+    def __init__(self, rows: Iterable[tuple[float, Row]]) -> None:
+        self.rows = tuple(rows)
+        self.order = sorted(range(len(self.rows)), key=lambda i: self.rows[i][0])
+        self.keys = [self.rows[i][0] for i in self.order]
+
+    def near(self, value: float, digits: int) -> Iterator[Row]:
+        """Rows that can possibly agree with value, in table order.
+
+        Comparing at 60 digits is slow and nearly every row is nowhere near, so
+        this compares floats, with enough slack to never rule out a real match.
+        """
+        slack = max(10.0 ** (1 - digits), 1e-15) * 1.01 + 1e-14
+        if slack < 0.5:
+            ends = sorted((value / (1 + slack), value / (1 - slack)))
+            found = self.order[bisect_left(self.keys, ends[0]) : bisect_right(self.keys, ends[1])]
+        else:
+            found = self.order
+        for i in sorted(found):
+            yield self.rows[i][1]
+
+
+@dataclass(frozen=True)
+class _Index:
+    """The lookup table, arranged for each way of matching it."""
+
+    size: int
+    plain: _Sorted  # c
+    reciprocal: _Sorted  # 1/c
+    complement: _Sorted  # 1 - c
+    shifted: _Sorted  # c - 1
+    slips: dict[tuple[int, str], list[tuple[str, str, Row]]]
+
+
+@lru_cache(maxsize=16)
+def _index(extra: tuple[ConstantEntry, ...]) -> _Index:
     rows = table(extra)
+    # Complement folding (1 - entry, e.g. exponential-saturation constants like
+    # 1 - 1/e) and shift folding (entry - 1), for mathematical constants of
+    # ordinary size: "1 - Avogadro's number" and "1 - Planck's constant" are
+    # nonsense, and the latter would claim every 0.999999.
+    ordinary = [
+        row
+        for row in rows
+        if row.entry.decimal is None
+        and FOLD_RANGE[0] < row.approx < FOLD_RANGE[1]
+        and row.operand is not None
+    ]
+    slips: dict[tuple[int, str], list[tuple[str, str, Row]]] = {}
+    for row in rows:
+        # other digits in a measured constant are another edition, not a slip
+        if row.entry.decimal is None or row.entry.defined:
+            exponent, exact = _decimal_digits(row.value)
+            printed = mantissa_digits(repr(row.approx))
+            slips.setdefault((exponent, exact[0]), []).append((exact, printed, row))
+    return _Index(
+        size=len(rows),
+        plain=_Sorted((row.approx, row) for row in rows),
+        reciprocal=_Sorted((1 / row.approx, row) for row in rows if row.approx),
+        complement=_Sorted((1 - row.approx, row) for row in ordinary),
+        shifted=_Sorted((row.approx - 1, row) for row in ordinary),
+        slips=slips,
+    )
+
+
+def _match_table(x: Any, digits: int, extra: tuple[ConstantEntry, ...] = ()) -> Match | None:
+    index = _index(extra)
     approx = float(x)
-    # Comparing at 60 digits is slow and nearly every row is nowhere near, so
-    # compare as floats first, with enough slack to never rule out a real match.
-    slack = max(10.0 ** (1 - digits), 1e-15) * 1.01
 
-    def near(value: float) -> bool:
-        return abs(approx - value) <= abs(value) * slack + 1e-15 * abs(approx)
-
-    found = _closest(x, digits, ((row.value, row) for row in rows if near(row.approx)))
+    found = _closest(x, digits, ((row.value, row) for row in index.plain.near(approx, digits)))
     if found is not None:
         true_value, row = found
         entry = row.entry
         return _table_match(
-            x, digits, true_value, entry, len(rows), entry.label, entry.suggestion, folded=False
+            x, digits, true_value, entry, index.size, entry.label, entry.suggestion, folded=False
         )
 
     # Folding: a literal may be a simple transformation of an entry we listed
@@ -221,53 +342,79 @@ def _match_table(x: Any, digits: int, extra: tuple[ConstantEntry, ...] = ()) -> 
     # confidence charge for the wider search. The literal is always compared
     # with the transformed constant, never the other way round: 1 - 0.0594592
     # agrees with 1 - 0.0594631 to six digits, but the literals only share four.
-    def folds() -> Iterator[tuple[Any, Row]]:
-        for row in rows:
-            if row.approx and near(1 / row.approx):
-                yield 1 / row.value, row
-
-    found = _closest(x, digits, folds()) if x != 0 else None
-    if found is not None:
+    found = _closest(
+        x, digits, ((1 / row.value, row) for row in index.reciprocal.near(approx, digits))
+    )
+    if found is not None and found[1].operand is not None:
         true_value, row = found
-        entry = row.entry
-        if parse(entry.suggestion) is not None:  # not "define a named constant ..."
-            return _table_match(
-                x,
-                digits,
-                true_value,
-                entry,
-                len(rows),
-                f"1/({entry.label})",
-                f"1 / {as_operand(entry.suggestion)}",
-                folded=True,
-            )
+        return _table_match(
+            x,
+            digits,
+            true_value,
+            row.entry,
+            index.size,
+            f"1/({row.entry.label})",
+            f"1 / {row.operand}",
+            folded=True,
+        )
 
-    # Complement folding (1 - entry, e.g. exponential-saturation constants like
-    # 1 - 1/e) and shift folding (entry - 1), for mathematical constants of
-    # ordinary size: "1 - Avogadro's number" and "1 - Planck's constant" are
-    # nonsense, and the latter would claim every 0.999999. A misprinted
-    # *transformation* of a constant is too long a story to be the likeliest
-    # one, so these only count when the literal is faithful.
-    for row in rows:
-        entry = row.entry
-        if entry.decimal is not None or not FOLD_RANGE[0] < row.approx < FOLD_RANGE[1]:
-            continue
-        if parse(entry.suggestion) is None:
-            continue
-        operand = as_operand(entry.suggestion)
-        for true_value, estimate, form, suggestion in (
-            (1 - row.value, 1 - row.approx, f"1-({entry.label})", f"1 - {operand}"),
-            (row.value - 1, row.approx - 1, f"({entry.label})-1", f"{operand} - 1"),
-        ):
-            if (
-                near(estimate)
-                and _agrees(x, true_value, digits)
-                and _is_faithful(x, true_value, digits)
-            ):
-                return _table_match(
-                    x, digits, true_value, entry, len(rows), form, suggestion, folded=True
-                )
+    # A misprinted *difference* with a constant is too long a story to be the
+    # likeliest one, so these only count when the literal is faithful.
+    for true_value, row, form, suggestion in (
+        *(
+            (1 - row.value, row, f"1-({row.entry.label})", f"1 - {row.operand}")
+            for row in index.complement.near(approx, digits)
+        ),
+        *(
+            (row.value - 1, row, f"({row.entry.label})-1", f"{row.operand} - 1")
+            for row in index.shifted.near(approx, digits)
+        ),
+    ):
+        if _agrees(x, true_value, digits) and _is_faithful(x, true_value, digits):
+            return _table_match(
+                x, digits, true_value, row.entry, index.size, form, suggestion, folded=True
+            )
     return None
+
+
+def _decimal_digits(value: Any) -> tuple[int, str]:
+    """The decimal exponent and the first SLIP_DIGITS digits of a positive number."""
+    with mpmath.workdps(60):
+        exponent = int(mpmath.floor(mpmath.log10(value)))
+        return exponent, str(int(value * mpmath.mpf(10) ** (SLIP_DIGITS - 1 - exponent)))
+
+
+def _match_slip(text: str, x: Any, digits: int, extra: tuple[ConstantEntry, ...]) -> Match | None:
+    """A constant with a typing slip in the middle of its digits."""
+    written = mantissa_digits(text)
+    if x <= 0 or len(written) > SLIP_DIGITS - 2:
+        return None
+    index = _index(extra)
+    best: tuple[float, Match] | None = None
+    exponent = int(mpmath.floor(mpmath.log10(x)))
+    for exact, printed, row in index.slips.get((exponent, written[0]), ()):
+        slip = find_slip(written, exact, printed)
+        if slip is None or (best is not None and slip.cost >= best[0]):
+            continue
+        if _single_steps(x, row.value, digits) is not None:
+            continue
+        match = Match(
+            form=row.entry.label,
+            suggestion=row.entry.suggestion,
+            note=row.entry.note,
+            tier="table",
+            matched_digits=digits,
+            surplus=confidence.slip_surplus(
+                digits,
+                len(MEMORIZED) if row.entry.form in MEMORIZED else index.size,
+                slip.choices,
+            ),
+            precision_lost=_precision_lost(x, row.value),
+            near_miss=True,
+            slip=slip.description,
+        )
+        best = (slip.cost, match)
+    return None if best is None else best[1]
 
 
 def _match_rational(x: Any, digits: int) -> Match | None:
@@ -275,7 +422,7 @@ def _match_rational(x: Any, digits: int) -> Match | None:
     if frac.denominator == 1:
         return None
     true_value = mpmath.mpf(frac.numerator) / frac.denominator
-    if not _agrees(x, true_value, digits):
+    if not _agrees(x, true_value, digits) or _renders(x, true_value, digits) is None:
         return None
     reduced = frac.denominator
     for factor in (2, 5):
@@ -287,7 +434,8 @@ def _match_rational(x: Any, digits: int) -> Match | None:
         return None
     surplus = confidence.rational_surplus(digits, frac.numerator, frac.denominator)
     near_miss = _is_near_miss(x, true_value, digits)
-    if near_miss:
+    single = _is_single(x, true_value, digits)
+    if near_miss or single:
         surplus -= confidence.NEAR_MISS_PENALTY
     return Match(
         form=f"{frac.numerator}/{frac.denominator}",
@@ -298,6 +446,7 @@ def _match_rational(x: Any, digits: int) -> Match | None:
         surplus=surplus,
         precision_lost=_precision_lost(x, true_value),
         near_miss=near_miss,
+        single=single,
     )
 
 
@@ -369,6 +518,9 @@ def recognize(
             match = finder(x, digits)
             if confident(match):
                 return match
+        match = _match_slip(text, x, digits, extra_entries)
+        if confident(match):
+            return match
     if x < 0:
         # source literals never carry a sign, but sequence elements and
         # `exact identify` do: what is true of |x| is true of x, negated
