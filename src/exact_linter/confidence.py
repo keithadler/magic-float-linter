@@ -24,12 +24,22 @@ FOLD_PENALTY = math.log10(4)
 # a near-miss accepts values up to ten units off in the last digit, not just the
 # one or two faithful renderings, so a tenth of the evidence is gone
 NEAR_MISS_PENALTY = 1.0
+SLIP_KINDS = 4  # swapped, wrong, missing, extra
 
 
 def table_surplus(digits: int, table_size: int) -> float:
     # table entries are enumerated, so their internal complexity is already
     # paid for by the table-size term
     return digits - math.log10(table_size)
+
+
+def slip_surplus(digits: int, table_size: int, choices: int) -> float:
+    # A slip is one of four kinds, at any of the digits, and `choices` is how
+    # many of its kind there are at each: a wrong digit can be any of nine, but
+    # two digits can only be swapped in one way. And a typo is a rarer thing
+    # than a constant, so it takes a digit more to believe in one.
+    ways = SLIP_KINDS * digits * choices
+    return digits - math.log10(table_size) - math.log10(ways) - NEAR_MISS_PENALTY
 
 
 def rational_surplus(digits: int, numerator: int, denominator: int) -> float:

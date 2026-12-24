@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from typing import Any
 
 import mpmath
 
 from .codata import CODATA
+from .expr import as_operand, parse
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class ConstantEntry:
     note: str = ""
     decimal: str | None = None  # exact decimal string, for physical constants
     superseded: bool = False  # was the recommended value once; no longer is
+    defined: bool = False  # the decimal is a definition, not a measurement
 
     @property
     def label(self) -> str:
@@ -219,23 +221,29 @@ def _codata_entries() -> tuple[ConstantEntry, ...]:
 # Values that are exact by definition or known only as decimals; matched digit
 # strings rather than computed. The suggestion points at scipy.constants.
 PHYSICAL_ENTRIES: tuple[ConstantEntry, ...] = (
-    ConstantEntry("speed of light c", "scipy.constants.c", "m/s, SI-defined", "299792458"),
+    ConstantEntry(
+        "speed of light c", "scipy.constants.c", "m/s, SI-defined", "299792458", defined=True
+    ),
     ConstantEntry("standard gravity g", "scipy.constants.g", "m/s^2, SI-defined", "9.80665"),
     # astronomy
-    ConstantEntry("astronomical unit", "scipy.constants.au", "m, exact", "1.495978707e11"),
+    ConstantEntry("astronomical unit", "scipy.constants.au", "m, exact", "1.495978707e11", defined=True),
     ConstantEntry(
         "parsec", "scipy.constants.parsec", "m, exact (au * 648000 / pi)", "3.0856775814913673e16"
     ),
     ConstantEntry("light year", "scipy.constants.light_year", "m, exact", "9460730472580800"),
     # exactly-defined unit conversions
-    ConstantEntry("pound to kg", "scipy.constants.pound", "exact", "0.45359237"),
+    ConstantEntry("pound to kg", "scipy.constants.pound", "exact", "0.45359237", defined=True),
     ConstantEntry("inch to m", "scipy.constants.inch", "exact", "0.0254"),
     ConstantEntry("foot to m", "scipy.constants.foot", "exact", "0.3048"),
     ConstantEntry("yard to m", "scipy.constants.yard", "exact", "0.9144"),
     ConstantEntry("mile to m", "scipy.constants.mile", "exact", "1609.344"),
-    ConstantEntry("acre to m^2", "scipy.constants.acre", "exact", "4046.8564224"),
+    ConstantEntry("acre to m^2", "scipy.constants.acre", "exact", "4046.8564224", defined=True),
     ConstantEntry(
-        "US gallon to liters", "1000 * scipy.constants.gallon", "exact", "3.785411784"
+        "US gallon to liters",
+        "1000 * scipy.constants.gallon",
+        "exact",
+        "3.785411784",
+        defined=True,
     ),
     ConstantEntry("psi to Pa", "scipy.constants.psi", "exact", "6894.757293168361"),
     ConstantEntry("mmHg/torr to Pa", "scipy.constants.mmHg", "101325/760", "133.32236842105263"),
@@ -280,6 +288,13 @@ class Row:
     value: Any  # mpmath number, at 60 digits
     approx: float  # the same value as a float, for a fast first comparison
     entry: ConstantEntry
+
+    @cached_property
+    def operand(self) -> str | None:
+        """The suggestion as part of a larger expression, or None if it is not
+        an expression but advice: "define a named constant ..."."""
+        suggestion = self.entry.suggestion
+        return None if parse(suggestion) is None else as_operand(suggestion)
 
 
 @lru_cache(maxsize=1)

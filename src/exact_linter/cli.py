@@ -111,6 +111,8 @@ def _run_identify(argv: Sequence[str]) -> int:
         return 1
     if match.near_miss:
         print(f"{args.value} ~ {match.form} - LIKELY TYPO")
+        if match.slip:
+            print(f"  problem: {match.slip}")
     else:
         print(f"{args.value} = {match.form}{' - truncated' if match.truncated else ''}")
     print(f"  suggestion: {match.suggestion}")
