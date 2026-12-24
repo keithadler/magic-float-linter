@@ -31,11 +31,19 @@ _TRUNCATED_MAX_REL_ERROR = 1e-2  # sanity bound; the recognizer already matched
 
 
 @dataclass
+class Change:
+    line: int
+    old: str
+    new: str
+    changes_value: bool
+
+
+@dataclass
 class FixResult:
     new_source: str
     applied: int
     skipped: int
-    changes: list[tuple[int, str, str]]  # (line, old_text, new_text)
+    changes: list[Change]
 
 
 def _has_operator(expr: str) -> bool:
@@ -109,7 +117,7 @@ def fix_source(
 
     lines = source.splitlines(keepends=True)
     edits: dict[int, list[tuple[int, int, str]]] = defaultdict(list)
-    changes: list[tuple[int, str, str]] = []
+    changes: list[Change] = []
     applied = skipped = 0
     used_math = False
 
@@ -130,7 +138,8 @@ def fix_source(
             skipped += 1
             continue
         edits[node.lineno].append((start, end, replacement))
-        changes.append((node.lineno, original, replacement))
+        changes_value = float(original) != evaluate(replacement)
+        changes.append(Change(node.lineno, original, replacement, changes_value))
         used_math = used_math or "math." in replacement
         applied += 1
 

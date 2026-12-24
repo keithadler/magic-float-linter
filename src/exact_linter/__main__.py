@@ -1,0 +1,8 @@
+"""``python -m exact_linter``: the same as the ``exact`` command."""
+
+import sys
+
+from .cli import main
+
+if __name__ == "__main__":  # worker processes import this module too
+    sys.exit(main())
