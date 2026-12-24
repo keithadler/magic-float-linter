@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .expr import evaluate, is_atomic, parse
 from .extract import is_float_node, parent_map
 from .imports import ImportMap
 from .report import Finding
-from .source import SourceError, char_column, parse_module, split_lines
+from .source import Line, SourceError, parse_module, split_lines
 
 _TRUNCATED_MAX_REL_ERROR = 1e-2  # sanity bound; the recognizer already matched
 
@@ -100,11 +101,12 @@ class _Planner:
         self.fix_truncated = fix_truncated
         self.parents = parent_map(tree)
         self.imports = ImportMap(tree, self.parents)
+        self.line = lru_cache(maxsize=64)(lambda lineno: Line(self.lines[lineno - 1]))
         self.nodes: dict[tuple[int, int], ast.Constant] = {}
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and is_float_node(node):
                 if 0 < node.lineno <= len(self.lines) and node.lineno == node.end_lineno:
-                    column = char_column(self.lines[node.lineno - 1], node.col_offset)
+                    column = self.line(node.lineno).column(node.col_offset)
                     self.nodes[node.lineno, column] = node
 
     def plan(self, finding: Finding) -> _Edit | None:
@@ -114,7 +116,7 @@ class _Planner:
         if node is None or self._is_untouchable(node):
             return None
         line = self.lines[node.lineno - 1]
-        start, end = literal.col, char_column(line, node.end_col_offset or 0)
+        start, end = literal.col, self.line(node.lineno).column(node.end_col_offset or 0)
         old = line[start:end]
         value = evaluate(suggestion)
         if old != literal.text or value is None or not self._is_allowed(finding, value):

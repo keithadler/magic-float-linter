@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+from exact_linter import extract
 from exact_linter.extract import extract_source
 
 SOURCE = """\
@@ -185,3 +188,29 @@ def test_other_operand_after_non_ascii_text():
     src = "ψ = (é, deg * 0.017453292519943295)\n"
     (lit,) = extract_source(src, Path("s.py"))
     assert (lit.other_operand, lit.col) == ("deg", 14)
+
+
+def test_mapping_size_counts_numeric_keys_or_values():
+    src = 'a = {"x": 1.5, "y": -2.5, "z": "text"}\nb = {1.25: "p", 2.25: "q"}\nc = 3.5\n'
+    sizes = {literal.text: literal.mapping_size for literal in extract_source(src, Path("m.py"))}
+    assert sizes == {"1.5": 2, "2.5": 2, "1.25": 2, "2.25": 2, "3.5": 0}
+
+
+@pytest.mark.parametrize("opening, closing", [("[", "]"), ("{", "}"), ("{'a': ", "}")])
+def test_what_numbers_share_is_looked_up_once(opening, closing, monkeypatch):
+    # a generated file has them all in one list on one line; looking at all of it for
+    # each of them took 20 s for 8,000 numbers
+    calls = []
+    count, line = extract._numeric_elements, extract.Line
+    monkeypatch.setattr(extract, "_numeric_elements", lambda c: calls.append("count") or count(c))
+    monkeypatch.setattr(extract, "Line", lambda text: calls.append("line") or line(text))
+    separator = ", " if "a" not in opening else ", 'a': "
+    source = f"é = {opening}{separator.join(f'1.{i:07d}' for i in range(500))}{closing}\n"
+    assert len(extract_source(source, Path("m.py"))) == 500
+    assert sorted(calls) == ["count", "line"]
+
+
+def test_columns_after_wide_characters():
+    src = 'x = ("é€😀", 1.25, "é", 2.5)\n'
+    for literal in extract_source(src, Path("m.py")):
+        assert src[literal.col :].startswith(literal.text)

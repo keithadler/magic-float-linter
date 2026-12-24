@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import io
 import re
+from bisect import bisect_left
 import tokenize
 import warnings
 from dataclasses import dataclass
@@ -68,8 +69,25 @@ def split_lines(text: str) -> list[str]:
     return _LINE_RE.findall(text)
 
 
-def char_column(line: str, byte_offset: int) -> int:
-    """Index into `line` for an AST column, which counts UTF-8 bytes."""
-    if line.isascii():
-        return byte_offset
-    return len(line.encode("utf-8")[:byte_offset].decode("utf-8", errors="ignore"))
+class Line:
+    """A source line that AST columns, which count UTF-8 bytes, can be looked up in.
+
+    A line can be megabytes long and hold every number in the file, so what a
+    lookup needs is worked out once and not again for each of them.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._extra: list[int] | None = None  # offsets of all but the first byte of characters
+        if not text.isascii():
+            self._extra = [i for i, byte in enumerate(text.encode("utf-8")) if byte & 0xC0 == 0x80]
+
+    def column(self, byte_offset: int) -> int:
+        """Index into the text for a byte offset."""
+        if self._extra is None:
+            return byte_offset
+        return byte_offset - bisect_left(self._extra, byte_offset)
+
+    def slice(self, start: int, end: int) -> str:
+        """The text between two byte offsets."""
+        return self.text[self.column(start) : self.column(end)]

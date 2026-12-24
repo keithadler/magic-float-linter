@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
-from .source import SourceError, char_column, parse_module, read_source, split_lines
+from .source import Line, SourceError, parse_module, read_source, split_lines
 
 _NUMERIC = (int, float)
 _CONTAINERS = (ast.List, ast.Tuple, ast.Set, ast.Dict)
@@ -49,6 +50,7 @@ class FloatLiteral:
     col: int  # 0-based, in characters
     context: str = ""  # nearest name binding (variable, keyword, default arg), if any
     sequence_size: int = field(default=0)  # numeric elements in the enclosing list/tuple/set
+    mapping_size: int = 0  # numeric values (or keys) in the enclosing dict
     suppressed: bool = False  # silenced by a "# exact: ignore" comment
     # None = suppress every finding code (bare "# exact: ignore"); a
     # non-None frozenset = suppress only these specific codes
@@ -84,6 +86,12 @@ class _Extractor:
         self.tree = tree
         self.lines = split_lines(source)
         self.parents = parent_map(tree)
+        # A generated file can have a hundred thousand numbers in one list, on one
+        # line. What they share is looked up once, or the time would grow with the
+        # square of their number.
+        self._line = lru_cache(maxsize=64)(lambda lineno: Line(self.lines[lineno - 1]))
+        self.numeric_elements = lru_cache(maxsize=None)(_numeric_elements)
+        self.suppression = lru_cache(maxsize=None)(self._suppression)
 
     # --- positions and text ---
 
@@ -93,16 +101,12 @@ class _Extractor:
             return None
         if not 0 < node.lineno <= len(self.lines):
             return None
-        line = self.lines[node.lineno - 1]
-        if line.isascii():
-            return line[node.col_offset : node.end_col_offset]
-        data = line.encode("utf-8")[node.col_offset : node.end_col_offset]
-        return data.decode("utf-8", errors="replace")
+        return self._line(node.lineno).slice(node.col_offset, node.end_col_offset)
 
     def column(self, node: ast.expr) -> int:
         if not 0 < node.lineno <= len(self.lines):
             return node.col_offset
-        return char_column(self.lines[node.lineno - 1], node.col_offset)
+        return self._line(node.lineno).column(node.col_offset)
 
     # --- literals ---
 
@@ -125,6 +129,7 @@ class _Extractor:
                     col=self.column(node),
                     context=self.context(node),
                     sequence_size=self.sequence_size(node),
+                    mapping_size=self.mapping_size(node),
                     suppressed=suppressed,
                     suppressed_codes=codes,
                     op=op,
@@ -181,13 +186,11 @@ class _Extractor:
         # 3-element lists, well under the plain short-sequence threshold alone.
         if isinstance(self.parents.get(parent), _CONTAINERS):
             return _NESTED_SEQUENCE_SIZE
-        count = 0
-        for element in parent.elts:
-            if isinstance(element, ast.UnaryOp):
-                element = element.operand
-            if isinstance(element, ast.Constant) and type(element.value) in _NUMERIC:
-                count += 1
-        return count
+        return self.numeric_elements(parent)
+
+    def mapping_size(self, node: ast.AST) -> int:
+        _, parent = self._signed(node)
+        return self.numeric_elements(parent) if isinstance(parent, ast.Dict) else 0
 
     def operation(self, node: ast.AST) -> tuple[str, str]:
         """The binary operation enclosing the literal, and the other operand's
@@ -266,7 +269,7 @@ class _Extractor:
 
     # --- suppression comments ---
 
-    def suppression(self, lineno: int) -> tuple[bool, frozenset[str] | None]:
+    def _suppression(self, lineno: int) -> tuple[bool, frozenset[str] | None]:
         """(is_suppressed, codes) for something on this line: suppressed by a
         trailing comment on its own line, or by a comment-only line directly
         above it. `codes` is None when every finding code is suppressed."""
@@ -283,6 +286,22 @@ class _Extractor:
             return True, None  # bare "ignore": suppress every code
         codes = frozenset(code.strip() for code in listed.split(",") if code.strip())
         return True, codes or None  # "ignore[ , ]": treat like bare ignore
+
+
+def _numeric_elements(container: ast.List | ast.Tuple | ast.Set | ast.Dict) -> int:
+    if isinstance(container, ast.Dict):
+        return max(_count_numeric(container.keys), _count_numeric(container.values))
+    return _count_numeric(container.elts)
+
+
+def _count_numeric(elements: Iterable[ast.expr | None]) -> int:
+    count = 0
+    for element in elements:
+        if isinstance(element, ast.UnaryOp):
+            element = element.operand
+        if isinstance(element, ast.Constant) and type(element.value) in _NUMERIC:
+            count += 1
+    return count
 
 
 def _spells(text: str, value: float) -> bool:
