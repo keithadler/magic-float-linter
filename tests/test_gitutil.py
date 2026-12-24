@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from exact_linter.gitutil import ALL_LINES, changed_lines, line_is_changed
+from exact_linter.gitutil import ALL_LINES, GitError, changed_lines, line_is_changed
 
 
 def _git(*args, cwd):
@@ -66,3 +66,74 @@ def test_unrelated_file_not_in_map(repo):
 
 def test_not_a_git_repo_returns_none(tmp_path):
     assert changed_lines(None, tmp_path) is None
+
+
+ODD_NAMES = ["my file.py", "café.py", 'quo"te.py', "tab\there.py", "back\\slash.py"]
+
+
+@pytest.mark.parametrize("name", ODD_NAMES)
+@pytest.mark.parametrize("tracked", [True, False])
+def test_unusual_file_names(repo, name, tracked):
+    (repo / name).write_text("x = 1\n")
+    if tracked:
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-q", "-m", "odd name", cwd=repo)
+        (repo / name).write_text("x = 1\ny = 2\n")
+    changed = changed_lines(None, repo)
+    assert line_is_changed(changed, repo / name, 2)
+    assert line_is_changed(changed, repo / name, 1) is not tracked
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("color.ui", "always"),
+        ("diff.external", "true"),
+        ("diff.srcPrefix", "before/"),
+        ("diff.dstPrefix", "after/"),
+    ],
+)
+def test_user_diff_settings_do_not_matter(repo, setting):
+    _git("config", *setting, cwd=repo)
+    (repo / "a.py").write_text("x = 1\ny = 200\nz = 3\n")
+    assert line_is_changed(changed_lines(None, repo), repo / "a.py", 2)
+
+
+def test_content_that_looks_like_a_diff_header(repo):
+    (repo / "a.py").write_text("x = 1\n++ b/other.py\n@@ -1 +1 @@\nw = 4\nz = 3\n")
+    changed = changed_lines(None, repo)
+    assert [n for n in range(1, 6) if line_is_changed(changed, repo / "a.py", n)] == [2, 3, 4]
+
+
+def test_since_means_since_the_branch_point(repo):
+    _git("branch", "-q", "-M", "main", cwd=repo)
+    _git("checkout", "-q", "-b", "feature", cwd=repo)
+    (repo / "mine.py").write_text("q = 1\n")
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-q", "-m", "mine", cwd=repo)
+    _git("checkout", "-q", "main", cwd=repo)
+    (repo / "a.py").write_text("x = 1\nz = 3\n")  # main moves on without us
+    _git("commit", "-q", "-am", "theirs", cwd=repo)
+    _git("checkout", "-q", "feature", cwd=repo)
+    changed = changed_lines("main", repo)
+    assert set(changed) == {(repo / "mine.py").resolve()}
+
+
+def test_unknown_revision_is_named(repo):
+    with pytest.raises(GitError, match="unknown git revision 'nope'"):
+        changed_lines("nope", repo)
+    with pytest.raises(GitError, match="unknown git revision"):
+        changed_lines("--output=x", repo)
+    assert not (repo / "x").exists()
+
+
+def test_repository_without_commits(tmp_path):
+    _git("init", "-q", cwd=tmp_path)
+    (tmp_path / "staged.py").write_text("x = 1\n")
+    (tmp_path / "new.py").write_text("x = 1\n")
+    _git("add", "staged.py", cwd=tmp_path)
+    changed = changed_lines(None, tmp_path)
+    assert line_is_changed(changed, tmp_path / "staged.py", 1)
+    assert line_is_changed(changed, tmp_path / "new.py", 1)

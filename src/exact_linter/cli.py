@@ -18,7 +18,7 @@ from .confidence import DEFAULT_MIN_SURPLUS
 from .config import load_config
 from .expr import evaluate
 from .extract import extract_file_info
-from .gitutil import changed_lines, line_is_changed
+from .gitutil import GitError, changed_lines, line_is_changed
 from .idioms import idiomatic
 from .recognize import recognize
 from .report import (
@@ -485,7 +485,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     excluded_unchanged = 0
     if args.changed_only:
-        changed = changed_lines(args.since, scan_root)
+        try:
+            changed = changed_lines(args.since, scan_root)
+        except GitError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         if changed is None:
             print(
                 "error: --changed-only requires a git repository (git not found,"
