@@ -1,6 +1,9 @@
 import json
+from pathlib import Path
 
 from exact_linter.cli import main
+from exact_linter.report import render_github
+from exact_linter.scan import scan_source
 
 
 def test_sarif_output_structure(tmp_path, capsys):
@@ -76,9 +79,9 @@ def test_sarif_path_outside_the_working_directory(tmp_path, monkeypatch, capsys)
     assert location["artifactLocation"]["uri"] == (tmp_path / "p.py").as_uri()
 
 
-def test_github_annotations_are_escaped(tmp_path, monkeypatch, capsys):
-    (tmp_path / "a,b:c%.py").write_text("x = 3.14159\n")
-    monkeypatch.chdir(tmp_path)
-    main([".", "--format", "github", "--exit-zero"])
-    out = capsys.readouterr().out
-    assert out == "::warning file=a%2Cb%3Ac%25.py,line=1,col=5::3.14159 is pi; suggest math.pi\n"
+def test_github_annotations_are_escaped():
+    # not a real file: Windows does not allow such a name
+    scan = scan_source("x = 3.14159\n", Path("a,b:c%.py"))
+    assert render_github(scan.findings) == (
+        "::warning file=a%2Cb%3Ac%25.py,line=1,col=5::3.14159 is pi; suggest math.pi"
+    )

@@ -2,6 +2,7 @@
 reporting success for a check that did not happen."""
 
 import json
+import os
 import subprocess
 import sys
 
@@ -13,9 +14,13 @@ from exact_linter.cli import main
 PLANTED = "RAD_PER_DEG = 0.017453292519943295\n"
 
 
-def run(*args, cwd):
+def run(*args, cwd, text=True, **env):
     return subprocess.run(
-        [sys.executable, "-m", "exact_linter", *args], cwd=cwd, capture_output=True, text=True
+        [sys.executable, "-m", "exact_linter", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=text,
+        env={**os.environ, **env},
     )
 
 
@@ -88,18 +93,41 @@ def test_columns_count_characters_not_bytes(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["findings"][0]["col"] == 7
 
 
-def test_diff_stdout_is_a_patch_that_applies(tmp_path):
-    source = f"x = 1\n{PLANTED}y = 3.141592653589793"  # no newline at the end
-    (tmp_path / "p.py").write_text(source)
-    result = run("p.py", "--diff", cwd=tmp_path)  # --diff alone means --fix --diff
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            b"x = 1\nR = 0.017453292519943295\ny = 3.141592653589793",  # no newline at the end
+            b"import math\nx = 1\nR = math.pi / 180\ny = math.pi",
+        ),
+        (b"x = 1\r\ny = 3.141592653589793\r\n", b"import math\r\nx = 1\r\ny = math.pi\r\n"),
+        (b"\xef\xbb\xbfy = 3.141592653589793\n", b"\xef\xbb\xbfimport math\ny = math.pi\n"),
+        (
+            b"# coding: latin-1\ns = 'caf\xe9'; y = 3.141592653589793\n",
+            b"# coding: latin-1\nimport math\ns = 'caf\xe9'; y = math.pi\n",
+        ),
+    ],
+    ids=["no newline at the end", "crlf", "byte order mark", "latin-1"],
+)
+def test_diff_stdout_is_a_patch_that_applies(tmp_path, before, after):
+    file = tmp_path / "p.py"
+    file.write_bytes(before)
+    result = run("p.py", "--diff", cwd=tmp_path, text=False)  # --diff alone means --fix --diff
     assert result.returncode == 0
-    assert (tmp_path / "p.py").read_text() == source
-    assert "2 literal(s) would be fixed" in result.stderr
-    subprocess.run(
-        ["patch", "-p0"], input=result.stdout, cwd=tmp_path, text=True, check=True, capture_output=True
-    )
-    patched = (tmp_path / "p.py").read_text()
-    assert patched == "import math\nx = 1\nRAD_PER_DEG = math.pi / 180\ny = math.pi"
+    assert file.read_bytes() == before
+    assert b"would be fixed" in result.stderr
+    apply = ["git", "-c", "core.autocrlf=false", "apply", "-p0"]
+    subprocess.run(apply, input=result.stdout, cwd=tmp_path, check=True, capture_output=True)
+    assert file.read_bytes() == after
+
+
+def test_name_outside_the_output_encoding_is_not_a_crash(tmp_path):
+    # what Windows does with a pipe
+    (tmp_path / "p.py").write_text("θ = 3.14159\n", encoding="utf-8")
+    result = run("p.py", cwd=tmp_path, PYTHONIOENCODING="cp1252")
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert "3.14159  (\\u03b8)" in result.stdout
 
 
 def test_jobs_do_not_change_the_result(tmp_path, capsys):

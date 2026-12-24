@@ -1,4 +1,5 @@
 import subprocess
+import sys
 
 import pytest
 
@@ -68,7 +69,9 @@ def test_not_a_git_repo_returns_none(tmp_path):
     assert changed_lines(None, tmp_path) is None
 
 
-ODD_NAMES = ["my file.py", "café.py", 'quo"te.py', "tab\there.py", "back\\slash.py"]
+ODD_NAMES = ["my file.py", "café.py"]
+if sys.platform != "win32":  # which does not allow these
+    ODD_NAMES += ['quo"te.py', "tab\there.py", "back\\slash.py"]
 
 
 @pytest.mark.parametrize("name", ODD_NAMES)
