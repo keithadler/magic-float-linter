@@ -47,3 +47,9 @@ def test_skips_round_off_of_a_short_decimal():
         assert skip_reason(lit(text)) == "round-off of a short decimal", text
     for text in ("0.3333333333333333", "0.6931471805599453", "0.45359237"):
         assert skip_reason(lit(text)) is None, text
+
+
+def test_numbers_in_a_large_dict_are_data():
+    assert skip_reason(lit("0.123456788", mapping_size=101)) == "inside a large numeric dict"
+    # a table of units or constants is not
+    assert skip_reason(lit("0.123456788", mapping_size=100)) is None

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import lru_cache
+from operator import mul
 from typing import Any
 
 import mpmath
@@ -51,12 +52,12 @@ class _Basis:
         row, mu_k, r_k = rows[k], mu[k], r[k]
         for j in range(k):
             mu_j = mu[j]
-            projection = float(sum(a * b for a, b in zip(row, rows[j])))
+            projection = float(sum(map(mul, row, rows[j])))
             for i in range(j):
                 projection -= mu_j[i] * r_k[i]
             r_k[j] = projection
             mu_k[j] = projection / norm[j]
-        remainder = float(sum(a * a for a in row))
+        remainder = float(sum(map(mul, row, row)))
         for j in range(k):
             remainder -= mu_k[j] * r_k[j]
         norm[k] = max(remainder, 1e-9)
