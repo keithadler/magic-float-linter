@@ -103,6 +103,11 @@ Two things, honestly:
    piecewise-linear convex relaxations), as "truncated." A user scanning
    physics/ML code will hit these and has to recognize them by context.
 
+**Update, version 0.3.0:** (a) is fixed. CODATA revisions from 1986 on are recognized, and
+values from no known edition are not reported. So are all three near-miss false positives
+above. (b) remains: a coefficient that equals a constant looks the same as one, and needs
+a `# exact: ignore`.
+
 ## Reproduction
 
 ```

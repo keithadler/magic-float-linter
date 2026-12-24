@@ -12,7 +12,7 @@
 ## Checklist
 
 - [ ] `pytest` passes
-- [ ] `ruff check .` is clean
+- [ ] `ruff check .` and `mypy` are clean
 - [ ] `exact src/` is clean (the tool self-lints its own source)
 - [ ] New behavior has a test (a literal + the expected finding)
 - [ ] If this adds a constant: it's distinctive, and appears hand-typed in real code
