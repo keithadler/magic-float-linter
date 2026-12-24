@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-24)
 
 Three fixes that came out of scanning 551 public repositories with 0.3.0.
 

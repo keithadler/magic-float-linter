@@ -213,7 +213,7 @@ Truncated constants and likely typos are warnings, the rest are notices.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: keithadler/magic-float-linter@v0.3.0
+- uses: keithadler/magic-float-linter@v0.4.0
   with:
     paths: src/                    # default: the whole repository
     format: github                 # or text, json, sarif
@@ -228,7 +228,7 @@ It installs `exact` from the revision you pin, not from PyPI.
 
 ```yaml
 - repo: https://github.com/keithadler/magic-float-linter
-  rev: v0.3.0
+  rev: v0.4.0
   hooks:
     - id: exact                    # or exact-truncation
 ```

@@ -97,7 +97,7 @@ revision. A mistake in the setup never looks like a pass.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: keithadler/magic-float-linter@v0.3.0
+- uses: keithadler/magic-float-linter@v0.4.0
   with:
     paths: src/
     args: --select truncated,near-miss    # optional: any flags
@@ -107,7 +107,7 @@ revision. A mistake in the setup never looks like a pass.
 
 ```yaml
 - repo: https://github.com/keithadler/magic-float-linter
-  rev: v0.3.0
+  rev: v0.4.0
   hooks:
     - id: exact              # or exact-truncation, for precision loss only
 ```
