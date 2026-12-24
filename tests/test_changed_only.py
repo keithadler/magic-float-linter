@@ -85,3 +85,10 @@ def test_since_ref_scopes_to_a_branch_point(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 1
     assert "2.718281828459045" in out
+
+
+def test_bad_since_ref_is_named(tmp_path, capsys):
+    _init_repo(tmp_path)
+    (tmp_path / "p.py").write_text("x = 1\n")
+    assert main([str(tmp_path), "--changed-only", "--since", "nope"]) == 2
+    assert "unknown git revision 'nope'" in capsys.readouterr().err
